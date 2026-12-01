@@ -1,0 +1,88 @@
+import asyncio
+import os
+from dataclasses import dataclass
+
+from aiohttp import ClientSession, ClientTimeout
+from aiogram import Bot
+from aiogram.exceptions import TelegramAPIError
+from aiogram.utils.token import TokenValidationError
+from yarl import URL
+
+from .backend import Backend, HttpBackend, StubBackend
+from .handlers import create_dispatcher
+
+class StartupError(Exception):
+    """Безопасное сообщение об ошибке запуска."""
+
+
+@dataclass(frozen=True, repr=False)
+class Settings:
+    telegram_token: str
+    server_url: URL | None
+    server_token: str
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        telegram_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+        if not telegram_token:
+            raise StartupError("Задайте переменную TELEGRAM_BOT_TOKEN.")
+
+        mode = os.environ.get("HACK_COIN_BACKEND", "stub").strip().lower()
+        if mode == "stub":
+            return cls(telegram_token, None, "")
+        if mode != "http":
+            raise StartupError("В HACK_COIN_BACKEND укажите stub или http.")
+
+        server_url_error = "Укажите адрес HTTP(S) в HACK_COIN_API_URL без логина, пароля, запроса и фрагмента."
+        try:
+            server_url = URL(os.environ.get("HACK_COIN_API_URL", "").strip())
+            if (
+                server_url.scheme not in {"http", "https"} or not server_url.host
+                or server_url.user is not None or server_url.query_string or server_url.fragment
+            ):
+                raise ValueError
+        except ValueError:
+            raise StartupError(server_url_error) from None
+        return cls(telegram_token, server_url, os.environ.get("HACK_COIN_API_TOKEN", "").strip())
+
+
+async def poll(bot: Bot, settings: Settings) -> None:
+    if (await bot.get_webhook_info()).url:
+        raise StartupError("У бота активен вебхук. Согласуйте способ запуска с владельцем бота.")
+
+    if settings.server_url is None:
+        await run_dispatcher(bot, StubBackend())
+        return
+
+    headers = {"Authorization": f"Bearer {settings.server_token}"} if settings.server_token else None
+    async with ClientSession(timeout=ClientTimeout(total=5), headers=headers) as session:
+        await run_dispatcher(bot, HttpBackend(session, settings.server_url))
+
+
+async def run_dispatcher(bot: Bot, backend: Backend) -> None:
+    dispatcher = create_dispatcher(backend)
+    await dispatcher.start_polling(
+        bot, allowed_updates=dispatcher.resolve_used_update_types(), close_bot_session=False
+    )
+
+
+async def run(settings: Settings) -> None:
+    async with Bot(settings.telegram_token) as bot:
+        await poll(bot, settings)
+
+
+def main() -> None:
+    try:
+        asyncio.run(run(Settings.from_env()))
+    except TokenValidationError:
+        raise SystemExit("Проверьте формат TELEGRAM_BOT_TOKEN.") from None
+    except TelegramAPIError:
+        raise SystemExit("Не удалось подключиться к Telegram. Проверьте токен и доступ к сети.") from None
+    except StartupError as exc:
+        raise SystemExit(str(exc)) from None
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()
