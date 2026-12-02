@@ -1,0 +1,1 @@
+{"name":"pshik-campus-demo","private":true,"version":"1.0.0","type":"module","scripts":{"start":"node campus-site/server.mjs","test":"node economy-engine/test.mjs","build":"node economy-engine/build.mjs"},"dependencies":{"ethers":"6.13.5","solc":"0.8.28"},"devDependencies":{"ganache":"7.9.2"}}
