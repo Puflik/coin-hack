@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 from dataclasses import dataclass
 
@@ -10,6 +11,36 @@ from yarl import URL
 
 from .backend import Backend, HttpBackend, StubBackend
 from .handlers import create_dispatcher
+
+logger = logging.getLogger("tg_bot")
+
+
+def safe_log_record(record: logging.LogRecord) -> bool:
+    if record.name == "tg_bot" or record.name.startswith("tg_bot."):
+        return True
+    if not record.name.startswith("aiogram.") or record.levelno < logging.ERROR:
+        return False
+
+    # Ошибки библиотеки могут содержать URL с токеном и данные обновления.
+    if record.msg == "Failed to fetch updates - %s: %s":
+        record.msg = "Telegram не отдал обновления. Бот повторит запрос."
+    else:
+        record.msg = "Ошибка при обработке обновления Telegram."
+    record.args = ()
+    record.exc_info = None
+    record.exc_text = None
+    return True
+
+
+def configure_logging() -> None:
+    handler = logging.StreamHandler()
+    handler.addFilter(safe_log_record)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+        handlers=[handler],
+    )
+
 
 class StartupError(Exception):
     """Безопасное сообщение об ошибке запуска."""
@@ -50,6 +81,7 @@ async def poll(bot: Bot, settings: Settings) -> None:
     if (await bot.get_webhook_info()).url:
         raise StartupError("У бота активен вебхук. Согласуйте способ запуска с владельцем бота.")
 
+    logger.info("Telegram ответил. Бот ждёт сообщения.")
     if settings.server_url is None:
         await run_dispatcher(bot, StubBackend())
         return
@@ -72,8 +104,11 @@ async def run(settings: Settings) -> None:
 
 
 def main() -> None:
+    configure_logging()
     try:
-        asyncio.run(run(Settings.from_env()))
+        settings = Settings.from_env()
+        logger.info("Бот запускается. Режим %s.", "stub" if settings.server_url is None else "http")
+        asyncio.run(run(settings))
     except TokenValidationError:
         raise SystemExit("Проверьте формат TELEGRAM_BOT_TOKEN.") from None
     except TelegramAPIError:
@@ -82,6 +117,7 @@ def main() -> None:
         raise SystemExit(str(exc)) from None
     except KeyboardInterrupt:
         pass
+    logger.info("Бот остановлен.")
 
 
 if __name__ == "__main__":

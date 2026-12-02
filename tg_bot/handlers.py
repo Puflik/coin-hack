@@ -1,3 +1,4 @@
+import logging
 from datetime import timezone
 
 from aiogram import Dispatcher, F, Router
@@ -9,6 +10,8 @@ from aiogram.fsm.storage.memory import MemoryStorage, SimpleEventIsolation
 from aiogram.types import KeyboardButton, Message, ReplyKeyboardMarkup, User
 
 from .backend import Backend, BackendError, BackendUnavailable, REPORT_TEXT_LIMIT, ReportRejected
+
+logger = logging.getLogger(__name__)
 
 BALANCE = "Баланс"
 HISTORY = "История"
@@ -78,6 +81,7 @@ async def start(message: Message, state: FSMContext, backend: Backend) -> None:
         if backend.is_demo:
             text += "\nТестовый режим. Баланс и история показывают учебные данные."
         await message.answer(text, reply_markup=MENU)
+        logger.info("Меню /start отправлено.")
 
 
 async def show_menu(message: Message) -> None:
@@ -104,31 +108,39 @@ async def show_balance(message: Message, event_from_user: User, backend: Backend
     try:
         balance = await backend.get_balance(telegram_user_id=event_from_user.id)
     except BackendUnavailable:
+        logger.warning("Баланс: сервер временно недоступен.")
         await message.answer(UNAVAILABLE)
     except BackendError:
+        logger.warning("Баланс: ошибка ответа сервера.")
         await message.answer(BACKEND_ERROR)
     else:
         if balance is None:
             await message.answer(NO_WALLET)
+            logger.info("Баланс: кошелёк отсутствует.")
             return
         title = "Учебный баланс" if backend.is_demo else "Баланс"
         await message.answer(f"{title}: {balance.amount} (в койнах).")
+        logger.info("Баланс отправлен.")
 
 
 async def show_history(message: Message, event_from_user: User, backend: Backend) -> None:
     try:
         history = await backend.get_history(telegram_user_id=event_from_user.id)
     except BackendUnavailable:
+        logger.warning("История: сервер временно недоступен.")
         await message.answer(UNAVAILABLE)
     except BackendError:
+        logger.warning("История: ошибка ответа сервера.")
         await message.answer(BACKEND_ERROR)
     else:
         if history is None:
             await message.answer(NO_WALLET)
+            logger.info("История: кошелёк отсутствует.")
             return
         title = "Учебная история" if backend.is_demo else "История"
         if not history.items:
             await message.answer(f"{title}: операций пока нет.")
+            logger.info("История: операций пока нет.")
             return
         lines = [f"{title} · время UTC"]
         for item in history.items:
@@ -136,11 +148,13 @@ async def show_history(message: Message, event_from_user: User, backend: Backend
             description = " ".join(item.description.split())
             lines.append(f"{occurred_at:%d.%m.%Y %H:%M} · {item.amount:+d} · {description}")
         await message.answer("\n".join(lines))
+        logger.info("История отправлена.")
 
 
 async def begin_report(message: Message, state: FSMContext) -> None:
     await state.set_state(Report.description)
     await message.answer(REPORT_PROMPT, reply_markup=REPORT_MENU)
+    logger.info("Запрошено описание проблемы.")
 
 
 async def cancel(message: Message, state: FSMContext) -> None:
@@ -153,6 +167,8 @@ async def cancel(message: Message, state: FSMContext) -> None:
     else:
         text = "Сейчас нет открытого обращения."
     await message.answer(text, reply_markup=MENU)
+    if current_state is not None:
+        logger.info("Ввод обращения или его повтор отменён.")
 
 
 async def read_report(
@@ -193,6 +209,7 @@ async def send_report(
             telegram_user_id=user.id, chat_id=message.chat.id, text=description, request_id=request_id
         )
     except ReportRejected:
+        logger.warning("Обращение отклонено сервером.")
         await state.set_data({})
         await state.set_state(Report.description)
         await message.answer(
@@ -201,12 +218,14 @@ async def send_report(
         )
         return
     except BackendUnavailable:
+        logger.warning("Обращение: сервер недоступен, приём не подтверждён.")
         await message.answer(
             "Сервер временно недоступен. Приём не подтверждён. " + RETRY_PROMPT,
             reply_markup=RETRY_MENU,
         )
         return
     except BackendError:
+        logger.warning("Обращение: ошибка ответа, приём не подтверждён.")
         await message.answer("Не удалось подтвердить приём. " + RETRY_PROMPT, reply_markup=RETRY_MENU)
         return
 
@@ -216,3 +235,4 @@ async def send_report(
     else:
         text = f"Обращение принято. Номер: {receipt.report_id}."
     await message.answer(text, reply_markup=MENU)
+    logger.info("Заглушка ответила на обращение." if backend.is_demo else "Сервер подтвердил приём обращения.")

@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import unittest
 from types import SimpleNamespace
@@ -7,7 +8,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from aiohttp import ClientSession, ClientTimeout, web
 from aiohttp.test_utils import TestServer
 
-from tg_bot.__main__ import Settings, StartupError, poll
+from tg_bot.__main__ import Settings, StartupError, poll, safe_log_record
 from tg_bot.backend import BackendError, BackendUnavailable, HttpBackend, ReportRejected
 
 
@@ -109,6 +110,16 @@ class HttpBackendTests(unittest.IsolatedAsyncioTestCase):
 
 
 class StartupTests(unittest.IsolatedAsyncioTestCase):
+    def test_telegram_errors_are_logged_without_raw_exception_details(self):
+        error = logging.LogRecord(
+            "aiogram.dispatcher", logging.ERROR, __file__, 1,
+            "Failed to fetch updates - %s: %s", ("NetworkError", "private URL"), None,
+        )
+        self.assertTrue(safe_log_record(error))
+        self.assertIn("не отдал обновления", error.getMessage())
+        self.assertNotIn("private URL", error.getMessage())
+        self.assertIsNone(error.exc_info)
+
     def test_selects_backends_and_validates_settings(self):
         with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "test-token"}, clear=True):
             self.assertIsNone(Settings.from_env().server_url)

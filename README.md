@@ -6,12 +6,22 @@
 
 ### Установка и запуск с заглушкой
 
-Нужны Python 3.10 или новее и токен существующего тестового бота. Выполните команды из корня репозитория в PowerShell 7.2+.
+Нужны Python 3.10 или новее и токен существующего тестового бота. Выполните команды из корня репозитория в Windows PowerShell 5.1 или PowerShell 7.
 
 ```powershell
 python -m venv .venv
 ./.venv/Scripts/python.exe -m pip install -r requirements.txt
-$env:TELEGRAM_BOT_TOKEN = Read-Host 'Токен тестового бота' -MaskInput
+```
+
+Выполните следующую строку как есть. Когда появится запрос «Токен тестового бота», вставьте токен и нажмите Enter. Ввод будет скрыт.
+
+```powershell
+$tgBotSecret = Read-Host -Prompt 'Токен тестового бота' -AsSecureString
+```
+
+```powershell
+$env:TELEGRAM_BOT_TOKEN = [System.Net.NetworkCredential]::new('', $tgBotSecret).Password
+Remove-Variable tgBotSecret
 $env:HACK_COIN_BACKEND = 'stub'
 ./.venv/Scripts/python.exe -m tg_bot
 ```
@@ -19,6 +29,8 @@ $env:HACK_COIN_BACKEND = 'stub'
 Откройте личный чат тестового бота, отправьте `/start` и нажмите кнопки меню. В тестовом режиме баланс и история учебные, обращения проходят только до заглушки и нигде не сохраняются. Остановите бота через Ctrl+C. Переменные окружения из примера действуют в текущем сеансе PowerShell.
 
 Бот использует long polling. Для одного токена запускайте один процесс. При активном вебхуке бот остановится с сообщением. [Документация aiogram по long polling](https://docs.aiogram.dev/en/v3.25.0/dispatcher/long_polling.html)
+
+В терминале видны запуск, ответы на запросы и ошибки. Лог включает время и результат действия. Токен, текст обращений и ID пользователей в лог не записываются.
 
 ### Подключение сервера
 
