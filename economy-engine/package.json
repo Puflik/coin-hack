@@ -1,0 +1,1 @@
+{"name":"psh-economy-engine","version":"1.0.0","private":true,"type":"module","scripts":{"build":"node build.mjs","test":"node test.mjs","network":"node start.mjs","deploy":"node deploy.mjs"},"dependencies":{"ethers":"6.13.5","solc":"0.8.28"},"devDependencies":{"ganache":"7.9.2"}}

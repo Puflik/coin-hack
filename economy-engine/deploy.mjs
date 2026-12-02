@@ -1,0 +1,12 @@
+import {JsonRpcProvider,Wallet,ContractFactory} from 'ethers';
+import fs from 'node:fs';
+import {artifact} from './runtime.mjs';
+const provider=new JsonRpcProvider(process.env.PSH_RPC||'http://127.0.0.1:8545');
+if((await provider.getNetwork()).chainId!==734901n)throw Error('Unexpected Besu chain ID');
+if((await provider.send('qbft_getValidatorsByBlockNumber',['latest'])).length!==4)throw Error('Expected four validators');
+const council=JSON.parse(process.env.PSH_COUNCIL_ADDRESSES),sender=new Wallet(process.env.PSH_DEPLOY_KEY,provider);
+const c=await new ContractFactory(artifact.abi,artifact.evm.bytecode.object,sender).deploy(council,process.env.PSH_ORGANIZER,process.env.PSH_PARTNER,{type:0,gasPrice:0});
+const r=await c.deploymentTransaction().wait();if(r.status!==1)throw Error('Deployment failed');
+const record={chainId:734901,address:await c.getAddress(),block:r.blockNumber,hash:r.hash};
+fs.writeFileSync('deployment-'+record.address+'.json',JSON.stringify(record,null,2),{flag:'wx'});
+console.log(record);
