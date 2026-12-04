@@ -20,6 +20,7 @@ def settings():
     if not CONFIG.exists():
         with CONFIG.open("x", encoding="utf-8") as file:
             file.write(f"HACK_COIN_API_TOKEN={secrets.token_hex(32)}\nPSH_ARBITER_TOKEN={secrets.token_hex(32)}\n"
+                       f"HACK_COIN_DEMO_ADMIN_TOKEN={secrets.token_hex(32)}\n"
                        "HACK_COIN_ARBITER=stub\nTELEGRAM_BOT_TOKEN=\nGIGACHAT_CREDENTIALS=\n")
     env = dict(os.environ)
     for line in CONFIG.read_text(encoding="utf-8-sig").splitlines():
@@ -68,7 +69,7 @@ def run():
         marker.write_bytes(reqs)
     subprocess.run([node, "scripts/build.mjs"], cwd=SITE, check=True)
     def scoped(*allowed):
-        hidden = {"PSH_ARBITER_TOKEN", "HACK_COIN_API_TOKEN", "TELEGRAM_BOT_TOKEN", "GIGACHAT_CREDENTIALS"}
+        hidden = {"PSH_ARBITER_TOKEN", "HACK_COIN_API_TOKEN", "HACK_COIN_DEMO_ADMIN_TOKEN", "TELEGRAM_BOT_TOKEN", "GIGACHAT_CREDENTIALS"}
         return {k:v for k,v in env.items() if k not in hidden or k in allowed}
     jobs = []
     def stop(*_):
@@ -76,7 +77,8 @@ def run():
     signal.signal(signal.SIGTERM, stop)
     try:
         jobs.append(subprocess.Popen([node, "scripts/local.mjs"], cwd=SITE, env=scoped("HACK_COIN_API_TOKEN","PSH_ARBITER_TOKEN")))
-        jobs.append(subprocess.Popen([str(py), "-m", "arbiter_demo.pshik_worker"], cwd=ROOT, env=scoped("PSH_ARBITER_TOKEN","GIGACHAT_CREDENTIALS")))
+        jobs.append(subprocess.Popen([str(py), "-m", "arbiter_demo"], cwd=ROOT,
+                                     env=scoped("PSH_ARBITER_TOKEN", "HACK_COIN_API_TOKEN", "HACK_COIN_DEMO_ADMIN_TOKEN", "GIGACHAT_CREDENTIALS")))
         if args.telegram:
             bot = scoped("HACK_COIN_API_TOKEN","TELEGRAM_BOT_TOKEN")
             bot.update(HACK_COIN_BACKEND="http", HACK_COIN_DEMO_CASES="0", HACK_COIN_API_TIMEOUT="35")
