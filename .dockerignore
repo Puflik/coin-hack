@@ -11,3 +11,4 @@
 **/*.py[cod]
 **/.env*
 **/*.pem
+!arbiter_demo/russian_trusted_root_ca.pem

@@ -6,7 +6,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN python -m pip install --no-cache-dir -r requirements.txt
 
-COPY arbiter_demo/*.py arbiter_demo/
+COPY arbiter_demo/*.py arbiter_demo/russian_trusted_root_ca.pem arbiter_demo/
 COPY tg_bot/*.py tg_bot/
 COPY tests/*.py tests/
 

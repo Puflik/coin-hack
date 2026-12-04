@@ -1,15 +1,18 @@
 import asyncio
 import json
+import os
 import time
 import unittest
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, MagicMock, Mock
+from hashlib import sha256
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from aiohttp import ClientSession
 from aiohttp.test_utils import TestServer
 from aiogram import Bot
 from aiogram.types import Chat, Message, Update, User
 
+from arbiter_demo.__main__ import gigachat_tls
 from arbiter_demo.app import create_app
 from arbiter_demo.arbiter import COMPLETIONS_URL, OAUTH_URL, OUT_OF_SCOPE, Decision, Dispute, GigaChatArbiter, StubArbiter
 from test_handlers import RecordingSession
@@ -206,6 +209,12 @@ def provider_response(status, body):
 
 
 class GigaChatTests(unittest.IsolatedAsyncioTestCase):
+    def test_tls_loads_the_bundled_root_without_an_environment_override(self):
+        with patch.dict(os.environ, {"GIGACHAT_CA_PEM": ""}):
+            context = gigachat_tls()
+        trusted_fingerprints = {sha256(cert).hexdigest() for cert in context.get_ca_certs(binary_form=True)}
+        self.assertIn("d26d2d0231b7c39f92cc738512ba54103519e4405d68b5bd703e9788ca8ecf31", trusted_fingerprints)
+
     async def test_only_server_facts_reach_the_answer_model(self):
         question = "Откуда 21 PSH? Контрольная метка участника."
         session = Mock()

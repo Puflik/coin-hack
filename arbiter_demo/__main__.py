@@ -5,6 +5,7 @@ import os
 import re
 import ssl
 from dataclasses import dataclass
+from pathlib import Path
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, TCPConnector, web
 
@@ -58,6 +59,11 @@ def gigachat_tls() -> ssl.SSLContext:
             context.load_verify_locations(cadata=pem)
         except (ssl.SSLError, ValueError):
             raise StartupError("В GIGACHAT_CA_PEM ожидаются сертификаты в формате PEM.") from None
+    else:
+        try:
+            context.load_verify_locations(cafile=Path(__file__).with_name("russian_trusted_root_ca.pem"))
+        except OSError:
+            raise StartupError("Не удалось загрузить корневой сертификат GigaChat из поставки.") from None
     return context
 
 

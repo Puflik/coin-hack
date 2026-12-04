@@ -12,20 +12,18 @@ docker compose run --build --rm --no-deps arbiter python -m unittest discover -s
 
 Тест передаёт боту синтетические обновления, отправляет обращения на HTTP-сервер по loopback и проверяет изменение баланса с 164 до 185 PSH. Для установки зависимостей при первой сборке нужен доступ к реестру образов и PyPI.
 
-### Показ в Telegram с тестовым арбитром
+### Настройка `.env` для запуска
 
-В Bash из корня репозитория подготовьте настройки. У каждого Telegram-аккаунта в личном чате автоматически появляется свой учебный кошелёк с 164 PSH. Начисление после разбора спора изменит баланс только автора обращения.
+Положите полученный файл `.env` в корень репозитория. При самостоятельной настройке скопируйте шаблон `.env.example` в `.env` и заполните его. Два разных служебных токена для API и оператора можно создать, выполнив `openssl rand -hex 32` дважды.
 
 ```bash
-export HACK_COIN_API_TOKEN="$(openssl rand -hex 32)"
-export HACK_COIN_DEMO_ADMIN_TOKEN="$(openssl rand -hex 32)"
-export HACK_COIN_ARBITER=stub
-read -rs -p 'Токен существующего тестового бота: ' TELEGRAM_BOT_TOKEN
-printf '\n'
-export TELEGRAM_BOT_TOKEN
-docker compose --profile telegram up -d --build
-docker compose logs -f arbiter telegram
+docker compose --env-file .env --profile telegram up -d --build
+docker compose --env-file .env --profile telegram logs -f arbiter telegram
 ```
+
+В шаблоне выбран GigaChat. Для показа с заглушкой укажите `HACK_COIN_ARBITER=stub` в `.env`. В этом режиме поле `GIGACHAT_CREDENTIALS` можно оставить пустым. У каждого Telegram-аккаунта в личном чате автоматически появляется учебный кошелёк с 164 PSH.
+
+### Демонстрация обращения в Telegram
 
 1. Отправьте боту `/start` и нажмите «Баланс». Учебный баланс составляет 164 PSH.
 2. Нажмите «Сообщить о проблеме» и отправьте «Подтвердил участие, но не получил коины». Бот вернёт номер обращения и обоснование для начисления 21 PSH.
@@ -33,7 +31,7 @@ docker compose logs -f arbiter telegram
 
    ```bash
    read -r -p 'Номер обращения: ' report_id
-   docker compose exec arbiter python -m arbiter_demo approve "$report_id"
+   docker compose --env-file .env exec arbiter python -m arbiter_demo approve "$report_id"
    ```
 
 4. Нажмите «Баланс» и «История». Баланс составит 185 PSH, а в истории появится одна запись `+21`. Повтор той же команды подтверждения вернёт ту же квитанцию.
@@ -42,24 +40,15 @@ docker compose logs -f arbiter telegram
 
 ### Показ с GigaChat
 
-Перед запуском дополнительно задайте режим и ключ авторизации API. Для организаций укажите свой `GIGACHAT_SCOPE`. Модель по умолчанию — `GigaChat-2`, её можно выбрать через `GIGACHAT_MODEL`. [Авторизация GigaChat](https://developers.sber.ru/docs/ru/gigachat/api/reference/rest/gigachat-api)
+Для запуска с GigaChat заполните `GIGACHAT_CREDENTIALS` в `.env`. Для организаций можно указать соответствующий `GIGACHAT_SCOPE`. Модель по умолчанию — `GigaChat-2`, её можно выбрать через `GIGACHAT_MODEL`. [Авторизация GigaChat](https://developers.sber.ru/docs/ru/gigachat/api/reference/rest/gigachat-api)
 
-```bash
-export HACK_COIN_ARBITER=gigachat
-read -rs -p 'Ключ авторизации GigaChat: ' GIGACHAT_CREDENTIALS
-printf '\n'
-export GIGACHAT_CREDENTIALS
-export GIGACHAT_CA_PEM="$(cat /путь/к/сертификату.pem)"
-docker compose --profile telegram up -d --build
-```
-
-`GIGACHAT_CA_PEM` содержит публичные сертификаты Минцифры в формате PEM для проверки TLS. Если они уже доступны в системном хранилище среды запуска, переменную можно пропустить. [Сертификаты GigaChat](https://developers.sber.ru/docs/ru/gigachat/certificates)
+Публичный корневой сертификат Минцифры включён в образ и используется только клиентом GigaChat. Через `GIGACHAT_CA_PEM` можно передать другой набор доверенных сертификатов в формате PEM. Отпечаток включённого сертификата SHA-256 — `D2:6D:2D:02:31:B7:C3:9F:92:CC:73:85:12:BA:54:10:35:19:E4:40:5D:68:B5:BD:70:3E:97:88:CA:8E:CF:31`. [Рекомендации GigaChat по TLS](https://developers.sber.ru/docs/ru/gigachat/certificates) · [Публичный сертификат](https://company.rt.ru/cdp/rootca_ssl_rsa2022.crt)
 
 При разборе обращения модель получает синтетические сведения об участии, ставке и наличии предыдущей выплаты. Текст обращения и Telegram ID остаются на демосервере. В Telegram видны объяснение модели и проверенный сервером итог. Сервер сам считает сумму и применяет её только после команды оператора. При ошибке модели обращение помечается для ручной проверки, а команда начисления возвращает отказ.
 
 Кнопка «Арбитр» или команда `/arbiter` открывает диалог с GigaChat. Можно спросить, откуда взялось последнее начисление, какие сведения нужны для проверки и как подать обращение. Первый запрос к модели определяет тему по тексту вопроса и категории предыдущего принятого вопроса. Для ответа модель получает подготовленные сервером факты по разрешённой теме. На посторонние темы бот отвечает стандартным приглашением вернуться к кошельку или спору. Telegram ID из запроса используется на демосервере для выбора кошелька. Кнопка «Отмена» завершает диалог и очищает его контекст.
 
-Остановить показ можно командой `docker compose --profile telegram down`. При перезапуске процесса демосервера все учебные обращения и начисления сбрасываются. Уведомления о решении бот автоматически пока не отправляет. Результат доступен через кнопки меню.
+Остановить показ можно командой `docker compose --env-file .env --profile telegram down`. При перезапуске процесса демосервера все учебные обращения и начисления сбрасываются. Уведомления о решении бот автоматически пока не отправляет. Результат доступен через кнопки меню.
 
 ## Telegram-бот «Хакатон-койн»
 
