@@ -1,0 +1,52 @@
+services:
+  pshik:
+    build: ./pshik
+    init: true
+    ports:
+      - "127.0.0.1:4184:4184"
+    environment:
+      HACK_COIN_API_TOKEN: ${HACK_COIN_API_TOKEN:?Set HACK_COIN_API_TOKEN}
+      PSH_ARBITER_TOKEN: ${PSH_ARBITER_TOKEN:?Set PSH_ARBITER_TOKEN}
+    volumes:
+      - pshik_data:/var/lib/pshik
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4184/').then(res => {if (!res.ok) process.exit(1)}).catch(() => process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      start_period: 30s
+      retries: 5
+
+  arbiter:
+    build: .
+    init: true
+    command: ["python", "-m", "arbiter_demo.pshik_worker"]
+    environment:
+      HACK_COIN_API_URL: http://pshik:4184
+      PSH_ARBITER_TOKEN: ${PSH_ARBITER_TOKEN:?Set PSH_ARBITER_TOKEN}
+      HACK_COIN_ARBITER: ${HACK_COIN_ARBITER:-stub}
+      GIGACHAT_CREDENTIALS: ${GIGACHAT_CREDENTIALS:-}
+      GIGACHAT_SCOPE: ${GIGACHAT_SCOPE:-GIGACHAT_API_PERS}
+      GIGACHAT_MODEL: ${GIGACHAT_MODEL:-GigaChat-2}
+      GIGACHAT_CA_PEM: ${GIGACHAT_CA_PEM:-}
+    depends_on:
+      pshik:
+        condition: service_healthy
+
+  telegram:
+    profiles: [telegram]
+    build: .
+    init: true
+    command: ["python", "-m", "tg_bot"]
+    environment:
+      HACK_COIN_BACKEND: http
+      HACK_COIN_API_URL: http://pshik:4184
+      HACK_COIN_API_TOKEN: ${HACK_COIN_API_TOKEN:?Set HACK_COIN_API_TOKEN}
+      HACK_COIN_API_TIMEOUT: "35"
+      HACK_COIN_DEMO_CASES: "0"
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+    depends_on:
+      pshik:
+        condition: service_healthy
+
+volumes:
+  pshik_data:

@@ -1,0 +1,33 @@
+services:
+  arbiter:
+    build: .
+    image: hack-coin-demo:local
+    environment:
+      HACK_COIN_DEMO_HOST: 0.0.0.0
+      HACK_COIN_API_TOKEN: ${HACK_COIN_API_TOKEN:-}
+      HACK_COIN_DEMO_ADMIN_TOKEN: ${HACK_COIN_DEMO_ADMIN_TOKEN:-}
+      HACK_COIN_ARBITER: ${HACK_COIN_ARBITER:-stub}
+      GIGACHAT_CREDENTIALS: ${GIGACHAT_CREDENTIALS:-}
+      GIGACHAT_SCOPE: ${GIGACHAT_SCOPE:-GIGACHAT_API_PERS}
+      GIGACHAT_MODEL: ${GIGACHAT_MODEL:-GigaChat-2}
+      GIGACHAT_CA_PEM: ${GIGACHAT_CA_PEM:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/health', timeout=2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 5
+
+  telegram:
+    image: hack-coin-demo:local
+    profiles: [telegram]
+    command: ["python", "-m", "tg_bot"]
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      HACK_COIN_BACKEND: http
+      HACK_COIN_API_URL: http://arbiter:8080
+      HACK_COIN_API_TOKEN: ${HACK_COIN_API_TOKEN:-}
+      HACK_COIN_API_TIMEOUT: "35"
+      HACK_COIN_DEMO_CASES: "1"
+    depends_on:
+      arbiter:
+        condition: service_healthy
