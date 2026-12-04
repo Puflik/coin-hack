@@ -1,0 +1,13 @@
+**
+!Dockerfile
+!requirements.txt
+!arbiter_demo/
+!arbiter_demo/*.py
+!tg_bot/
+!tg_bot/*.py
+!tests/
+!tests/*.py
+**/__pycache__
+**/*.py[cod]
+**/.env*
+**/*.pem

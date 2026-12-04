@@ -51,6 +51,8 @@ class Settings:
     telegram_token: str
     server_url: URL | None
     server_token: str
+    server_timeout: int = 5
+    has_demo_cases: bool = False
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -74,7 +76,16 @@ class Settings:
                 raise ValueError
         except ValueError:
             raise StartupError(server_url_error) from None
-        return cls(telegram_token, server_url, os.environ.get("HACK_COIN_API_TOKEN", "").strip())
+        try:
+            server_timeout = int(os.environ.get("HACK_COIN_API_TIMEOUT", "5"))
+            if not 1 <= server_timeout <= 120:
+                raise ValueError
+        except ValueError:
+            raise StartupError("В HACK_COIN_API_TIMEOUT укажите целое число от 1 до 120.") from None
+        return cls(
+            telegram_token, server_url, os.environ.get("HACK_COIN_API_TOKEN", "").strip(), server_timeout,
+            has_demo_cases=os.environ.get("HACK_COIN_DEMO_CASES") == "1",
+        )
 
 
 async def poll(bot: Bot, settings: Settings) -> None:
@@ -87,8 +98,8 @@ async def poll(bot: Bot, settings: Settings) -> None:
         return
 
     headers = {"Authorization": f"Bearer {settings.server_token}"} if settings.server_token else None
-    async with ClientSession(timeout=ClientTimeout(total=5), headers=headers) as session:
-        await run_dispatcher(bot, HttpBackend(session, settings.server_url))
+    async with ClientSession(timeout=ClientTimeout(total=settings.server_timeout), headers=headers) as session:
+        await run_dispatcher(bot, HttpBackend(session, settings.server_url, has_demo_cases=settings.has_demo_cases))
 
 
 async def run_dispatcher(bot: Bot, backend: Backend) -> None:

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from asyncio import TimeoutError
 from datetime import datetime, timezone
-from typing import Annotated, Literal, Protocol, TypeVar
+from typing import Annotated, Any, Literal, Protocol, TypeVar
 
 from aiohttp import ClientError, ClientSession
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError
@@ -10,13 +10,20 @@ from yarl import URL
 
 HISTORY_LIMIT = 10
 REPORT_TEXT_LIMIT = 2_000
+ARBITER_QUESTION_LIMIT = 1_000
 CoinAmount = Annotated[int, Field(ge=-(2**63), le=2**63 - 1)]
+DemoCase = Literal["missing_payment", "already_paid", "unconfirmed_participation"]
+ModelExplanation = Annotated[str, StringConstraints(strip_whitespace=True, min_length=8, max_length=400)]
+ArbiterQuestion = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=ARBITER_QUESTION_LIMIT)
+]
 
 
 class Balance(BaseModel):
     model_config = ConfigDict(strict=True)
 
     amount: CoinAmount
+    demo: bool = False
 
 
 class Transaction(BaseModel):
@@ -33,6 +40,16 @@ class History(BaseModel):
     model_config = ConfigDict(strict=True)
 
     items: Annotated[list[Transaction], Field(max_length=HISTORY_LIMIT)]
+    demo: bool = False
+
+
+class DemoReview(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    outcome: Literal["recommend_payment", "already_paid", "needs_review"]
+    source: Literal["stub", "gigachat"]
+    explanation: Annotated[str, StringConstraints(min_length=1, max_length=500)]
+    model_explanation: ModelExplanation | None = None
 
 
 class ReportReceipt(BaseModel):
@@ -40,6 +57,25 @@ class ReportReceipt(BaseModel):
 
     report_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")]
     status: Literal["accepted"]
+    demo_review: DemoReview | None = None
+
+
+class ArbiterContext(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    topic: Literal[
+        "capabilities", "balance", "history", "operation_reason", "dispute",
+        "write_request", "clarify", "out_of_scope",
+    ]
+    selection: Literal["latest", "oldest", "smallest", "largest"] | None = None
+    amount_psh: CoinAmount | None = None
+
+
+class ArbiterReply(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    answer: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1800)]
+    context: ArbiterContext | None = None
 
 
 class ErrorResponse(BaseModel):
@@ -64,17 +100,26 @@ class Backend(Protocol):
     @property
     def is_demo(self) -> bool: ...
 
+    @property
+    def has_demo_cases(self) -> bool: ...
+
     async def get_balance(self, *, telegram_user_id: int) -> Balance | None: ...
 
     async def get_history(self, *, telegram_user_id: int) -> History | None: ...
 
     async def create_report(
-        self, *, telegram_user_id: int, chat_id: int, text: str, request_id: str
+        self, *, telegram_user_id: int, chat_id: int, text: str, request_id: str,
+        demo_case: DemoCase | None = None,
     ) -> ReportReceipt: ...
+
+    async def ask_arbiter(
+        self, *, telegram_user_id: int, chat_id: int, question: str, context: ArbiterContext | None,
+    ) -> ArbiterReply: ...
 
 
 class StubBackend:
     is_demo = True
+    has_demo_cases = False
 
     async def get_balance(self, *, telegram_user_id: int) -> Balance:
         return Balance(amount=10 + telegram_user_id % 10)
@@ -92,9 +137,15 @@ class StubBackend:
         )
 
     async def create_report(
-        self, *, telegram_user_id: int, chat_id: int, text: str, request_id: str
+        self, *, telegram_user_id: int, chat_id: int, text: str, request_id: str,
+        demo_case: DemoCase | None = None,
     ) -> ReportReceipt:
         return ReportReceipt(report_id="demo", status="accepted")
+
+    async def ask_arbiter(
+        self, *, telegram_user_id: int, chat_id: int, question: str, context: ArbiterContext | None,
+    ) -> ArbiterReply:
+        raise BackendUnavailable
 
 
 ResponseModel = TypeVar("ResponseModel", bound=BaseModel)
@@ -103,9 +154,10 @@ ResponseModel = TypeVar("ResponseModel", bound=BaseModel)
 class HttpBackend:
     is_demo = False
 
-    def __init__(self, session: ClientSession, base_url: URL) -> None:
+    def __init__(self, session: ClientSession, base_url: URL, *, has_demo_cases: bool = False) -> None:
         self._session = session
         self._base_url = base_url
+        self.has_demo_cases = has_demo_cases
 
     async def get_balance(self, *, telegram_user_id: int) -> Balance | None:
         return await self._request(
@@ -120,16 +172,34 @@ class HttpBackend:
         )
 
     async def create_report(
-        self, *, telegram_user_id: int, chat_id: int, text: str, request_id: str
+        self, *, telegram_user_id: int, chat_id: int, text: str, request_id: str,
+        demo_case: DemoCase | None = None,
     ) -> ReportReceipt:
+        body = {"telegram_user_id": telegram_user_id, "chat_id": chat_id, "text": text}
+        if demo_case is not None:
+            body["demo_case"] = demo_case
         receipt = await self._request(
             "POST", "reports", ReportReceipt,
-            body={"telegram_user_id": telegram_user_id, "chat_id": chat_id, "text": text},
+            body=body,
             idempotency_key=request_id,
         )
         if receipt is None:
             raise BackendError
         return receipt
+
+    async def ask_arbiter(
+        self, *, telegram_user_id: int, chat_id: int, question: str, context: ArbiterContext | None,
+    ) -> ArbiterReply:
+        reply = await self._request(
+            "POST", "demo/arbiter/chat", ArbiterReply,
+            body={
+                "telegram_user_id": telegram_user_id, "chat_id": chat_id, "question": question,
+                "context": context.model_dump(exclude_none=True) if context else None,
+            },
+        )
+        if reply is None:
+            raise BackendError
+        return reply
 
     async def _request(
         self,
@@ -138,7 +208,7 @@ class HttpBackend:
         model: type[ResponseModel],
         *,
         params: dict[str, int] | None = None,
-        body: dict[str, int | str] | None = None,
+        body: dict[str, Any] | None = None,
         idempotency_key: str | None = None,
     ) -> ResponseModel | None:
         url = self._base_url / "api" / "v1" / endpoint
