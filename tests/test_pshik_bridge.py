@@ -8,7 +8,7 @@ from arbiter_demo.arbiter import StubArbiter
 
 class PshikBridgeTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.client = TestClient(TestServer(create_app(StubArbiter(), api_token='test-token', admin_token='admin-token', arbiter_token='arbiter-token')))
+        self.client = TestClient(TestServer(create_app(StubArbiter(), api_token='test-token', admin_token='admin-token', pshik_token='arbiter-token')))
         await self.client.start_server()
 
     async def asyncTearDown(self):

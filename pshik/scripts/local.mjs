@@ -21,7 +21,7 @@ const root = fileURLToPath(new URL('../dist/', import.meta.url));
 if (!fs.existsSync(path.join(root, 'index.html'))) throw Error('Сначала выполните pnpm build');
 const data = path.resolve(process.env.PSH_LOCAL_DATA || path.join(process.env.LOCALAPPDATA || os.homedir(), 'PshikLocalV2'));
 const port = Number(process.env.PORT || 4184);
-const origin = 'http://127.0.0.1:' + port;
+const origin = process.env.PSH_PUBLIC_ORIGIN || 'http://127.0.0.1:' + port;
 const localOnly = process.env.PSH_LISTEN !== '0.0.0.0'; // в контейнере разрешаем внешний host
 fs.mkdirSync(data, { recursive: true, mode: 0o700 });
 const store = createStore(data);
@@ -33,7 +33,6 @@ if (!config) {
 }
 if (config.source !== artifact.sourceHash) throw Error('Для новой версии контракта требуется миграция данных');
 const seed = require('../web/js/seed.js');
-const core = createIntegration({ store, net, seed });
 const provider = ganache.provider({
   database: { dbPath: path.join(data, 'ledger') },
   logging: { quiet: true },
@@ -53,6 +52,7 @@ const net = require('../web/js/network.js').create({
 });
 await net.loadMeta();
 await net.ensureSetup();
+const core = createIntegration({ store, net, seed });
 
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const sessions = new Map();
@@ -126,26 +126,8 @@ async function call(req, res, method, args) {
   if (method === 'appeals') return net.appeals(owner);
   if (method === 'report' || method === 'appeal') {
     if (ethers.getAddress(p.address) !== owner) reject('Нужен собственный кошелёк');
-    const result = await net[method](p);
-    if (method !== 'appeal' || result.topic !== 'reward') return result;
-    let review = null;
-    try {
-      const arbiterUrl = process.env.PSH_ARBITER_URL || 'http://127.0.0.1:8080';
-      const arbiterToken = process.env.PSH_ARBITER_TOKEN;
-      if (arbiterToken) {
-        const facts = await net.appealFacts(result.id);
-        const response = await fetch(new URL('/internal/pshik/review', arbiterUrl), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + arbiterToken },
-          body: JSON.stringify({ paid: facts.paid, confirmed_minutes: facts.confirmed_minutes, hourly_rate: facts.hourly_rate }),
-          signal: AbortSignal.timeout(12000),
-        });
-        if (response.ok) review = await response.json();
-      }
-    } catch {
-      /* Обращение сохранено; организатор проверит его вручную. */
-    }
-    return net.appealReview(result.id, review);
+    if (method === 'report') return net.report(p);
+    return core.postReport(owner, p.text, p.requestId || randomBytes(16).toString('hex'), 'site', p.topic || 'other', p.ref || '', p.program).c;
   }
   reject('Метод недоступен');
 }
@@ -156,7 +138,7 @@ function enqueue(fn) {
   return job;
 }
 
-const api = createApi({ store, net, seed, env: process.env });
+const api = createApi({ store, net, core });
 
 const types = {
   '.html': 'text/html; charset=utf-8',
@@ -209,9 +191,12 @@ const server = http.createServer(async (req, res) => {
         }
       }
       try {
-        const [status, value] = await enqueue(() => api(req, url, body));
+        const handle = () => api(req, url, body);
+        const chat = req.method === 'POST' && url.pathname === '/api/v1/demo/arbiter/chat';
+        const [status, value] = await (chat ? handle() : enqueue(handle));
         res.writeHead(status).end(JSON.stringify(value));
       } catch (error) {
+        if (error.retryAfter) res.setHeader('Retry-After', error.retryAfter);
         res.writeHead(error.status || 500).end(JSON.stringify({ code: error.code || 'internal_error' }));
       }
       return;

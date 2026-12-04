@@ -331,7 +331,7 @@ PSH.uiState = PSH.uiState || {};
       return `<div class="page page-enter">
         <div class="container" style="max-width:760px">
           <div class="page-head"><div><h1>Поддержка</h1>
-            <p class="page-head__sub muted">Спор по времени или заказу. Обращение привязывается к операции, ответ — в течение рабочего дня.</p></div></div>
+            <p class="page-head__sub muted">Здесь можно подать обращение по начислению, заказу или переводу и посмотреть его статус.</p></div></div>
           <div class="card"><h3>Telegram</h3><p class="small muted">Бот показывает баланс, историю и принимает обращения. Получите одноразовый код и отправьте его боту командой /link.</p><button class="btn btn--soft mt-3" data-action="telegram-link">Привязать Telegram</button><p class="small mt-2" data-link-code aria-live="polite"></p></div>
           <div class="card">
             <form data-form="appeal">
@@ -348,10 +348,11 @@ PSH.uiState = PSH.uiState || {};
           </div>
           <h2 class="mt-8 mb-4">Мои обращения</h2>
           ${list.length ? `<div class="col gap-3">${list.map((a) => `<div class="card">
-            <div class="row-2"><b>${esc(a.id)} · ${esc(TOPICS[a.topic] || a.topic)}</b>${badge(a.status === 'resolved' ? 'ok' : a.status === 'rejected' ? 'err' : 'wait', ({resolved:'Решено', rejected:'Отклонено', waiting_organizer:'Ожидает организатора'})[a.status] || 'В работе')}</div>
+            <div class="row-2"><b>${esc(a.id)} · ${esc(TOPICS[a.topic] || a.topic)}</b>${badge(['resolved', 'approved', 'already_paid'].includes(a.status) ? 'ok' : a.status === 'rejected' ? 'err' : 'wait', ({resolved:'Решено', rejected:'Отклонено', waiting_organizer:'Ожидает организатора', awaiting_approval:'Ждёт выплаты', already_paid:'Уже выплачено', approved:'Начислено', needs_review:'На ручной проверке'})[a.status] || 'В работе')}</div>
             <p class="small mt-2">${esc(a.text)}</p>
             ${a.answer ? `<p class="small mt-2">${esc(a.answer)}</p>` : ''}
-            ${a.review && a.review.model_explanation ? `<p class="muted small mt-2">Арбитр: ${esc(a.review.model_explanation)}</p>` : ''}
+            ${a.review?.explanation ? `<p class="muted small mt-2">Арбитр: ${esc(a.review.model_explanation || a.review.explanation)}</p>` : ''}
+            ${a.status === 'approved' && a.amount != null ? `<p class="small mt-2">Начислено ${num(a.amount)} PSH</p>` : ''}
             <p class="muted micro mt-2">${esc(fmt.dateTime(a.createdAt))}${a.ref ? ' · ' + esc(a.ref.length > 24 ? fmt.hash(a.ref) : a.ref) : ''}</p></div>`).join('')}</div>`
             : '<p class="muted">Обращений пока нет.</p>'}
           <div class="card card--cream mt-6"><h3>Частые вопросы</h3>

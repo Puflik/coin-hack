@@ -18,7 +18,8 @@ VENV = ROOT / ".venv"
 
 def settings():
     if not CONFIG.exists():
-        with CONFIG.open("x", encoding="utf-8") as file:
+        fd = os.open(CONFIG, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
             file.write(f"HACK_COIN_API_TOKEN={secrets.token_hex(32)}\nPSH_ARBITER_TOKEN={secrets.token_hex(32)}\n"
                        f"HACK_COIN_DEMO_ADMIN_TOKEN={secrets.token_hex(32)}\n"
                        "HACK_COIN_ARBITER=stub\nTELEGRAM_BOT_TOKEN=\nGIGACHAT_CREDENTIALS=\n")
@@ -28,6 +29,7 @@ def settings():
             key, value = line.split("=", 1)
             env.setdefault(key.strip(), value.strip())
     env.setdefault("HACK_COIN_API_URL", "http://127.0.0.1:" + env.get("PORT", "4184"))
+    env.setdefault("PSH_ARBITER_URL", "http://127.0.0.1:8080")
     return env
 
 
@@ -69,7 +71,7 @@ def run():
         marker.write_bytes(reqs)
     subprocess.run([node, "scripts/build.mjs"], cwd=SITE, check=True)
     def scoped(*allowed):
-        hidden = {"PSH_ARBITER_TOKEN", "HACK_COIN_API_TOKEN", "HACK_COIN_DEMO_ADMIN_TOKEN", "TELEGRAM_BOT_TOKEN", "GIGACHAT_CREDENTIALS"}
+        hidden = {"PSH_ARBITER_TOKEN", "HACK_COIN_API_TOKEN", "HACK_COIN_DEMO_ADMIN_TOKEN", "TELEGRAM_BOT_TOKEN", "GIGACHAT_CREDENTIALS", "LOCAL_LLM_API_KEY", "CLOUDRU_API_KEY"}
         return {k:v for k,v in env.items() if k not in hidden or k in allowed}
     jobs = []
     def stop(*_):
@@ -78,10 +80,10 @@ def run():
     try:
         jobs.append(subprocess.Popen([node, "scripts/local.mjs"], cwd=SITE, env=scoped("HACK_COIN_API_TOKEN","PSH_ARBITER_TOKEN")))
         jobs.append(subprocess.Popen([str(py), "-m", "arbiter_demo"], cwd=ROOT,
-                                     env=scoped("PSH_ARBITER_TOKEN", "HACK_COIN_API_TOKEN", "HACK_COIN_DEMO_ADMIN_TOKEN", "GIGACHAT_CREDENTIALS")))
+                                     env=scoped("PSH_ARBITER_TOKEN", "HACK_COIN_API_TOKEN", "HACK_COIN_DEMO_ADMIN_TOKEN", "GIGACHAT_CREDENTIALS", "LOCAL_LLM_API_KEY", "CLOUDRU_API_KEY")))
         if args.telegram:
             bot = scoped("HACK_COIN_API_TOKEN","TELEGRAM_BOT_TOKEN")
-            bot.update(HACK_COIN_BACKEND="http", HACK_COIN_DEMO_CASES="0", HACK_COIN_API_TIMEOUT="35")
+            bot.update(HACK_COIN_BACKEND="pshik", HACK_COIN_DEMO_CASES="0", HACK_COIN_API_TIMEOUT="40")
             jobs.append(subprocess.Popen([str(py), "-m", "tg_bot"], cwd=ROOT, env=bot))
         while all(p.poll() is None for p in jobs):
             time.sleep(.5)

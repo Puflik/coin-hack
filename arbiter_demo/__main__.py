@@ -8,9 +8,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, TCPConnector, web
+from yarl import URL
 
 from .app import create_app
-from .arbiter import GigaChatArbiter, StubArbiter
+from .arbiter import CLOUDRU_DEFAULT_MODEL, LOCAL_DEFAULT_MODEL, CloudRuArbiter, GigaChatArbiter, LocalArbiter, StubArbiter
+from .traffic import ModelQueue
 
 
 class StartupError(Exception):
@@ -24,33 +26,70 @@ def required_env(name: str) -> str:
     return value
 
 
+def integer_env(name: str, default: int, minimum: int, maximum: int) -> int:
+    try:
+        value = int(os.environ.get(name, str(default)))
+        if minimum <= value <= maximum:
+            return value
+    except ValueError:
+        pass
+    raise StartupError(f"В {name} укажите целое число от {minimum} до {maximum}.")
+
+
 @dataclass(frozen=True, repr=False)
 class Settings:
     api_token: str
     admin_token: str
-    arbiter_token: str
     mode: str
     credentials: str = ""
     scope: str = ""
     model: str = ""
+    concurrency: int = 1
+    queue_size: int = 16
+    requests_per_minute: int = 0
+    local_url: URL | None = None
+    pshik_token: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
         api_token = required_env("HACK_COIN_API_TOKEN")
         admin_token = required_env("HACK_COIN_DEMO_ADMIN_TOKEN")
-        arbiter_token = required_env("PSH_ARBITER_TOKEN")
-        if len({api_token, admin_token, arbiter_token}) != 3:
-            raise StartupError("Для бота, оператора и арбитра нужны разные токены.")
+        if api_token == admin_token:
+            raise StartupError("Для бота и оператора нужны разные токены.")
+        pshik_token = os.environ.get("PSH_ARBITER_TOKEN", "").strip()
+        if pshik_token and (len(pshik_token) < 32 or pshik_token in {api_token, admin_token}):
+            raise StartupError("PSH_ARBITER_TOKEN должен содержать не менее 32 символов и отличаться от других токенов.")
         mode = os.environ.get("HACK_COIN_ARBITER", "stub")
         if mode == "stub":
-            return cls(api_token, admin_token, arbiter_token, mode)
-        if mode != "gigachat":
-            raise StartupError("В HACK_COIN_ARBITER укажите stub или gigachat.")
+            return cls(api_token, admin_token, mode, pshik_token=pshik_token)
+        local_url = None
+        if mode == "gigachat":
+            credentials = required_env("GIGACHAT_CREDENTIALS")
+            model = os.environ.get("GIGACHAT_MODEL", "GigaChat-2")
+        elif mode == "cloudru":
+            credentials = required_env("CLOUDRU_API_KEY")
+            model = os.environ.get("CLOUDRU_MODEL", CLOUDRU_DEFAULT_MODEL)
+        elif mode == "local":
+            credentials = os.environ.get("LOCAL_LLM_API_KEY", "").strip()
+            model = os.environ.get("LOCAL_LLM_MODEL", LOCAL_DEFAULT_MODEL)
+            local_url = URL(required_env("LOCAL_LLM_URL"))
+            if (
+                local_url.scheme not in {"http", "https"} or not local_url.host
+                or local_url.user is not None or local_url.query_string or local_url.fragment
+                or not local_url.path.rstrip("/").endswith("/v1")
+            ):
+                raise StartupError("Укажите в LOCAL_LLM_URL базовый адрес HTTP(S) с путём /v1.")
+        else:
+            raise StartupError("В HACK_COIN_ARBITER укажите stub, gigachat, cloudru или local.")
         return cls(
-            api_token, admin_token, arbiter_token, mode,
-            required_env("GIGACHAT_CREDENTIALS"),
+            api_token, admin_token, mode, credentials,
             os.environ.get("GIGACHAT_SCOPE", "GIGACHAT_API_PERS"),
-            os.environ.get("GIGACHAT_MODEL", "GigaChat-2"),
+            model,
+            concurrency=integer_env("GIGACHAT_CONCURRENCY", 1, 1, 100),
+            queue_size=integer_env("GIGACHAT_QUEUE_SIZE", 16, 0, 1000),
+            requests_per_minute=integer_env("GIGACHAT_REQUESTS_PER_MINUTE", 0, 0, 10000),
+            local_url=local_url,
+            pshik_token=pshik_token,
         )
 
 
@@ -70,12 +109,23 @@ def gigachat_tls() -> ssl.SSLContext:
 
 
 async def configured_app(settings: Settings) -> web.Application:
-    options = dict(api_token=settings.api_token, admin_token=settings.admin_token, arbiter_token=settings.arbiter_token)
+    options = dict(api_token=settings.api_token, admin_token=settings.admin_token, pshik_token=settings.pshik_token)
     if settings.mode == "stub":
         return create_app(StubArbiter(), **options)
 
-    session = ClientSession(timeout=ClientTimeout(total=10), connector=TCPConnector(ssl=gigachat_tls()))
-    app = create_app(GigaChatArbiter(session, settings.credentials, settings.scope, settings.model), **options)
+    connector = TCPConnector(ssl=gigachat_tls()) if settings.mode == "gigachat" else None
+    session = ClientSession(timeout=ClientTimeout(total=10), connector=connector)
+    queue = ModelQueue(
+        concurrency=settings.concurrency, queue_size=settings.queue_size,
+        requests_per_minute=settings.requests_per_minute,
+    )
+    if settings.mode == "cloudru":
+        arbiter = CloudRuArbiter(session, settings.credentials, settings.model, queue=queue)
+    elif settings.local_url is not None:
+        arbiter = LocalArbiter(session, settings.local_url, settings.credentials, settings.model, queue=queue)
+    else:
+        arbiter = GigaChatArbiter(session, settings.credentials, settings.scope, settings.model, queue=queue)
+    app = create_app(arbiter, **options)
 
     async def close_session(_app: web.Application) -> None:
         await session.close()

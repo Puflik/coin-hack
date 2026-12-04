@@ -4,12 +4,13 @@ services:
     build: ./pshik
     init: true
     ports:
-      - "127.0.0.1:4184:4184"
+      - "127.0.0.1:${PSHIK_HOST_PORT:-4184}:4184"
     environment:
       HACK_COIN_API_TOKEN: ${HACK_COIN_API_TOKEN:?Set HACK_COIN_API_TOKEN}
       PSH_ARBITER_TOKEN: ${PSH_ARBITER_TOKEN:?Set PSH_ARBITER_TOKEN}
       # push-мост: Пшик отправляет факты спора арбитру
       PSH_ARBITER_URL: http://arbiter:8080
+      PSH_PUBLIC_ORIGIN: http://127.0.0.1:${PSHIK_HOST_PORT:-4184}
     volumes:
       - pshik_data:/var/lib/pshik
     healthcheck:
@@ -26,13 +27,21 @@ services:
     environment:
       HACK_COIN_DEMO_HOST: 0.0.0.0
       HACK_COIN_API_TOKEN: ${HACK_COIN_API_TOKEN:?Set HACK_COIN_API_TOKEN}
-      HACK_COIN_DEMO_ADMIN_TOKEN: ${HACK_COIN_DEMO_ADMIN_TOKEN:-}
+      HACK_COIN_DEMO_ADMIN_TOKEN: ${HACK_COIN_DEMO_ADMIN_TOKEN:?Set HACK_COIN_DEMO_ADMIN_TOKEN}
       PSH_ARBITER_TOKEN: ${PSH_ARBITER_TOKEN:?Set PSH_ARBITER_TOKEN}
       HACK_COIN_ARBITER: ${HACK_COIN_ARBITER:-stub}
       GIGACHAT_CREDENTIALS: ${GIGACHAT_CREDENTIALS:-}
       GIGACHAT_SCOPE: ${GIGACHAT_SCOPE:-GIGACHAT_API_PERS}
       GIGACHAT_MODEL: ${GIGACHAT_MODEL:-GigaChat-2}
       GIGACHAT_CA_PEM: ${GIGACHAT_CA_PEM:-}
+      CLOUDRU_API_KEY: ${CLOUDRU_API_KEY:-}
+      CLOUDRU_MODEL: ${CLOUDRU_MODEL:-ai-sage/GigaChat3-10B-A1.8B}
+      LOCAL_LLM_URL: ${LOCAL_LLM_URL:-}
+      LOCAL_LLM_API_KEY: ${LOCAL_LLM_API_KEY:-}
+      LOCAL_LLM_MODEL: ${LOCAL_LLM_MODEL:-Qwen/Qwen3-4B-Instruct-2507}
+      GIGACHAT_CONCURRENCY: ${GIGACHAT_CONCURRENCY:-1}
+      GIGACHAT_QUEUE_SIZE: ${GIGACHAT_QUEUE_SIZE:-16}
+      GIGACHAT_REQUESTS_PER_MINUTE: ${GIGACHAT_REQUESTS_PER_MINUTE:-0}
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/health', timeout=2).close()"]
       interval: 3s
@@ -46,10 +55,10 @@ services:
     init: true
     command: ["python", "-m", "tg_bot"]
     environment:
-      HACK_COIN_BACKEND: http
+      HACK_COIN_BACKEND: pshik
       HACK_COIN_API_URL: http://pshik:4184
       HACK_COIN_API_TOKEN: ${HACK_COIN_API_TOKEN:?Set HACK_COIN_API_TOKEN}
-      HACK_COIN_API_TIMEOUT: "35"
+      HACK_COIN_API_TIMEOUT: "40"
       HACK_COIN_DEMO_CASES: "0"
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
     depends_on:

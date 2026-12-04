@@ -23,7 +23,7 @@ services:
     init: true
     command: ["python", "-m", "tg_bot"]
     environment:
-      HACK_COIN_BACKEND: http
+      HACK_COIN_BACKEND: pshik
       HACK_COIN_API_URL: http://pshik:4184
       HACK_COIN_API_TOKEN: ${HACK_COIN_API_TOKEN:?Set HACK_COIN_API_TOKEN}
       HACK_COIN_API_TIMEOUT: "35"

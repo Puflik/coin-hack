@@ -62,19 +62,19 @@ PSH.uiState = PSH.uiState || {};
   const CASE_BADGE = { in_review: ['wait', 'У арбитра'], awaiting_approval: ['wait', 'Ждёт выплаты'], already_paid: ['ok', 'Выплата уже есть'], needs_review: ['err', 'На ручную проверку'], approved: ['ok', 'Начислено'], paying: ['wait', 'Сверка'], waiting_organizer: ['wait', 'Ожидает организатора'], resolved: ['ok', 'Решено'], rejected: ['err', 'Отклонено'] };
 
   function queueCard(v) {
-    const cases = v.cases || [];
+    const cases = (v.cases || []).filter(c => c.status !== 'waiting_organizer');
     const nameOf = (a) => (v.members || []).find((m) => m.address.toLowerCase() === String(a).toLowerCase())?.name || a;
     return `<div class="card mt-4"><h3>Очередь арбитража</h3>
       ${cases.length ? cases.map((c) => {
-        const b = CASE_BADGE[c.status] || ['neutral', c.status];
+        const b = c.status === 'in_review' && !c.evidence ? ['wait', 'Ожидает проверки'] : CASE_BADGE[c.status] || ['neutral', c.status];
         return `<div class="card mt-3"><b>${esc(String(c.id).slice(0, 8))}… · ${esc(c.topic || 'reward')}</b>
           <p class="small">${esc(nameOf(c.address))}</p>
           ${c.text ? `<p class="small muted">${esc(c.text)}</p>` : ''}
           <p class="small muted">Статус: ${badge(b[0], b[1])}${c.review ? ` · арбитр: ${esc(c.review.outcome)}` : ''}${c.amount != null ? ` · ${esc(String(c.amount))} PSH` : ''}</p>
           ${c.status === 'awaiting_approval' && c.review?.outcome === 'recommend_payment' ? `<button class="btn btn--primary btn--sm" data-action="op-case-approve" data-id="${esc(String(c.id))}">Выплатить${c.amount != null ? ' ' + esc(String(c.amount)) + ' PSH' : ''}</button>` : ''}
-          ${!c.evidence && c.options?.length ? c.options.map((o) => `<button class="btn btn--soft btn--sm" data-action="op-report-confirm" data-key="${esc(o.key)}">Подтвердить табель · ${esc(String(o.minutes))} мин</button>`).join(' ') : ''}
+          ${!c.evidence && c.options?.length ? c.options.map((o) => `<button class="btn btn--soft btn--sm" data-action="op-case-confirm" data-id="${esc(c.id)}" data-key="${esc(o.key)}">Подтвердить табель · ${esc(String(o.minutes))} мин</button>`).join(' ') : ''}
         </div>`;
-      }).join('') : '<p class="muted small">Очередь пуста. Подтверждённые табели попадают сюда после рекомендации арбитра.</p>'}</div>`;
+      }).join('') : '<p class="muted small">Обращений пока нет.</p>'}</div>`;
   }
 
   function organizerTab(v) {
@@ -197,6 +197,7 @@ PSH.uiState = PSH.uiState || {};
   PSH.actions['op-appeal-confirm'] = (el) => run('resolveAppeal', { id: el.dataset.id, confirm: true }, (r) => r.answer);
   PSH.actions['op-appeal-reject'] = (el) => { const reason = prompt('Укажите причину отказа'); if (reason && reason.trim()) run('resolveAppeal', { id: el.dataset.id, confirm: false, reason }, (r) => r.answer); };
   PSH.actions['op-report-confirm'] = (el) => runCase('confirmReport', { key: el.dataset.key }, () => 'Табель подтверждён и отправлен арбитру');
+  PSH.actions['op-case-confirm'] = (el) => runCase('confirm', { id: el.dataset.id, key: el.dataset.key }, () => 'Табель подтверждён и отправлен арбитру');
   PSH.actions['op-case-approve'] = (el) => runCase('approve', { id: el.dataset.id }, (r) => (r.status === 'approved' ? `Начислено ${r.amount} PSH` : `Статус: ${r.status}`));
   PSH.actions['op-reject'] = (el) => run('reject', { key: el.dataset.key, reason: 'Время не подтверждено ответственным' }, () => 'Табель отклонён');
   PSH.actions['op-close'] = async (el) => {

@@ -13,10 +13,11 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from tg_bot.backend import (
     HISTORY_LIMIT, REPORTS_LIMIT, REPORT_TEXT_LIMIT, ArbiterContext, ArbiterQuestion,
-    Balance, DemoCase, DemoReview, History, ReportList, ReportReceipt, ReportSummary, Transaction,
+    Balance, CoinAmount, DemoCase, DemoReview, History, ReportList, ReportReceipt, ReportSummary, Transaction,
 )
 
 from .arbiter import Arbiter, Dispute, review
+from .traffic import ModelBusy, ModelQuotaExhausted
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,24 @@ class ReportRequest(PrivateChatRequest):
 class ArbiterChatRequest(PrivateChatRequest):
     question: ArbiterQuestion
     context: ArbiterContext | None = None
+
+
+class PshikFacts(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    confirmed_minutes: Annotated[list[Annotated[int, Field(ge=0)]], Field(max_length=1000)] = Field(default_factory=list)
+    hourly_rate: Annotated[int, Field(ge=0)] | None = None
+    paid: bool
+    expected: Annotated[int, Field(ge=0)] | None = None
+
+
+class PshikChatRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    question: ArbiterQuestion
+    context: ArbiterContext | None = None
+    balance: CoinAmount
+    transactions: Annotated[list[Transaction], Field(max_length=HISTORY_LIMIT)]
 
 
 @dataclass
@@ -64,6 +83,18 @@ def error(status: int, code: str) -> web.Response:
 
 def authorized(request: web.Request, token: str) -> bool:
     return compare_digest(request.headers.get("Authorization", "").encode(), f"Bearer {token}".encode())
+
+
+@web.middleware
+async def model_errors(request: web.Request, handler) -> web.StreamResponse:
+    try:
+        return await handler(request)
+    except ModelBusy as exc:
+        return web.json_response(
+            {"code": "arbiter_busy"}, status=429, headers={"Retry-After": str(exc.retry_after)},
+        )
+    except ModelQuotaExhausted:
+        return error(402, "arbiter_quota_exhausted")
 
 
 class DemoWallet:
@@ -96,11 +127,10 @@ class DemoWallet:
 
 
 class DemoServer:
-    def __init__(self, arbiter: Arbiter, api_token: str, admin_token: str, arbiter_token: str) -> None:
+    def __init__(self, arbiter: Arbiter, api_token: str, admin_token: str) -> None:
         self.arbiter = arbiter
         self.api_token = api_token
         self.admin_token = admin_token
-        self.arbiter_token = arbiter_token
         self.wallets: defaultdict[int, DemoWallet] = defaultdict(DemoWallet)
         self.reports: dict[str, Report] = {}
         self.review_tasks: set[asyncio.Task[None]] = set()
@@ -263,37 +293,12 @@ async def health(_request: web.Request) -> web.Response:
     return web.json_response({"status": "ok"})
 
 
-def create_app(arbiter: Arbiter, *, api_token: str, admin_token: str, arbiter_token: str) -> web.Application:
-    demo = DemoServer(arbiter, api_token, admin_token, arbiter_token)
-    app = web.Application(client_max_size=32_000)
-
-    async def pshik_review(request: web.Request) -> web.Response:
-        if not authorized(request, arbiter_token):
-            logger.warning("Пшик: запрос на разбор отклонён: неверный служебный токен.")
-            return error(401, "unauthorized")
-        try:
-            data = await request.json()
-            if not isinstance(data.get("paid"), bool):
-                raise ValueError()
-            # Attendance is only supplied after independent confirmation by the platform.
-            minutes = data.get("confirmed_minutes", [])
-            rate = data.get("hourly_rate")
-            if not isinstance(minutes, list) or any(type(x) is not int or x < 0 for x in minutes):
-                raise ValueError()
-            if rate is not None and (type(rate) is not int or rate < 0):
-                raise ValueError()
-            logger.info("Пшик: получен запрос на разбор обращения.")
-            result = await review(arbiter, Dispute(tuple(minutes), rate, data["paid"]))
-            logger.info("Пшик: разбор завершён; исход %s, источник %s.", result.outcome, result.source)
-            return web.json_response(result.model_dump(mode="json"))
-        except (ValueError, TypeError, KeyError):
-            logger.warning("Пшик: запрос на разбор отклонён: некорректные данные.")
-            return error(400, "invalid_facts")
-
+def create_app(arbiter: Arbiter, *, api_token: str, admin_token: str, pshik_token: str = "") -> web.Application:
+    demo = DemoServer(arbiter, api_token, admin_token)
+    app = web.Application(client_max_size=32_000, middlewares=[model_errors])
     app.on_cleanup.append(demo.stop_reviews)
     app.add_routes([
         web.get("/health", health),
-        web.post("/internal/pshik/review", pshik_review),
         web.get("/api/v1/wallet/balance", demo.balance),
         web.get("/api/v1/wallet/history", demo.history),
         web.get("/api/v1/reports", demo.list_reports),
@@ -301,4 +306,36 @@ def create_app(arbiter: Arbiter, *, api_token: str, admin_token: str, arbiter_to
         web.post("/api/v1/demo/arbiter/chat", demo.chat),
         web.post("/api/v1/demo/reports/{report_id}/approve", demo.approve),
     ])
+    if pshik_token:
+        async def pshik_review(request: web.Request) -> web.Response:
+            if not authorized(request, pshik_token):
+                return error(401, "unauthorized")
+            try:
+                facts = PshikFacts.model_validate_json(await request.read())
+            except ValidationError:
+                return error(400, "invalid_facts")
+            dispute = Dispute(tuple(facts.confirmed_minutes), facts.hourly_rate, facts.paid)
+            if not facts.paid and facts.expected is not None and facts.hourly_rate and facts.expected != dispute.amount():
+                decision = DemoReview(
+                    outcome="needs_review", source=arbiter.source,
+                    explanation="Расчёт по табелю расходится с ожидаемой суммой. Нужна проверка оператора.",
+                )
+            else:
+                decision = await review(arbiter, dispute)
+            return web.json_response(decision.model_dump(mode="json"))
+
+        async def pshik_chat(request: web.Request) -> web.Response:
+            if not authorized(request, pshik_token):
+                return error(401, "unauthorized")
+            try:
+                payload = PshikChatRequest.model_validate_json(await request.read())
+            except ValidationError:
+                return error(422, "invalid_arbiter_question")
+            reply = await arbiter.chat(payload.question, payload.context, payload.balance, payload.transactions, demo=False)
+            return web.json_response(reply.model_dump(mode="json")) if reply else error(503, "arbiter_unavailable")
+
+        app.add_routes([
+            web.post("/internal/pshik/review", pshik_review),
+            web.post("/internal/pshik/chat", pshik_chat),
+        ])
     return app

@@ -9,12 +9,15 @@ from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from aiohttp import ClientSession
 from aiohttp.test_utils import TestServer
+from yarl import URL
 from aiogram import Bot
 from aiogram.types import Chat, Message, Update, User
 
-from arbiter_demo.__main__ import gigachat_tls
+from arbiter_demo.__main__ import Settings, StartupError, gigachat_tls
 from arbiter_demo.app import create_app
 from arbiter_demo.arbiter import COMPLETIONS_URL, OAUTH_URL, OUT_OF_SCOPE, Decision, Dispute, GigaChatArbiter, StubArbiter
+from arbiter_demo.arbiter import CLOUDRU_COMPLETIONS_URL, CLOUDRU_DEFAULT_MODEL, CloudRuArbiter, LocalArbiter, review
+from arbiter_demo.traffic import ModelBusy, ModelQueue, ModelQuotaExhausted
 from test_handlers import RecordingSession
 from tg_bot.backend import ArbiterContext, ArbiterReply, HttpBackend, Transaction
 from tg_bot.handlers import create_dispatcher
@@ -27,7 +30,7 @@ class ArbiterDemoTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.arbiter = StubArbiter()
         self.server = TestServer(create_app(
-            self.arbiter, api_token="test-bot", admin_token="test-admin", arbiter_token="test-arbiter",
+            self.arbiter, api_token="test-bot", admin_token="test-admin",
         ))
         await self.server.start_server()
         self.addAsyncCleanup(self.server.close)
@@ -262,21 +265,23 @@ class ArbiterDemoTests(unittest.IsolatedAsyncioTestCase):
         await self.send("/cancel")
         self.assertIn("Учебный баланс: 185", await self.send("Баланс"))
 
-    async def test_unavailable_arbiter_keeps_wallet_access_and_accepts_report(self):
-        self.arbiter.chat = AsyncMock(return_value=None)
-        await self.send("/help")
-        self.assertIn("арбитр недоступен", await self.send("Что я заработал?"))
+    async def test_busy_or_exhausted_model_keeps_wallet_access_and_accepts_report(self):
+        self.arbiter.chat = AsyncMock(side_effect=[ModelBusy(7), ModelQuotaExhausted()])
+        await self.send("/arbiter")
+        self.assertIn("через 7 с", await self.send("Что я заработал?"))
+        self.assertIn("исчерпан", await self.send("За что были начисления?"))
         self.assertIn("Учебный баланс: 164", await self.send("Баланс"))
         self.assertIn("Учебная история", await self.send("История"))
+        self.assertEqual(self.arbiter.chat.await_count, 2)
 
-        self.arbiter.recommend = AsyncMock(side_effect=RuntimeError("Provider unavailable"))
+        self.arbiter.recommend = AsyncMock(side_effect=ModelBusy(7))
         await self.send("Подать обращение")
         receipt = await self.send("Пропустили начисление")
         self.assertIn("Учебное обращение принято", receipt)
         report_id = receipt.splitlines()[0].split()[-1].rstrip(".")
         self.assertEqual((await self.wait_for_review(report_id))["status"], "needs_review")
         self.assertIn("Нужна ручная проверка", await self.send("Мои обращения"))
-        self.arbiter.recommend.assert_awaited_once()
+        self.assertEqual(self.arbiter.recommend.await_count, 1)
 
     async def test_receipt_precedes_review_and_report_can_be_checked_while_waiting(self):
         release = asyncio.Event()
@@ -303,12 +308,99 @@ class ArbiterDemoTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.wait_for_review(report_id))["status"], "awaiting_approval")
         self.arbiter.recommend.assert_awaited_once()
 
-def provider_response(status, body):
-    response = Mock(status=status, json=AsyncMock(return_value=body))
+
+def provider_response(status, body, *, headers=None):
+    response = Mock(status=status, headers=headers or {}, json=AsyncMock(return_value=body))
     return MagicMock(__aenter__=AsyncMock(return_value=response), __aexit__=AsyncMock(return_value=False))
 
 
 class GigaChatTests(unittest.IsolatedAsyncioTestCase):
+    async def test_order_help_asks_for_order_evidence_with_one_model_call(self):
+        session = Mock()
+        session.post.return_value = provider_response(200, {"choices": [{"message": {
+            "content": '{"topic":"dispute","dispute_topic":"order"}',
+        }}]})
+        model = LocalArbiter(session, URL("http://inference:8000/v1"), "", "local-qwen")
+        result = await model.chat("Что приложить, если заказ не выдали?", None, 100, [], demo=False)
+        self.assertIn("номер заказа", result.answer)
+        self.assertNotIn("минуты участия", result.answer)
+        self.assertEqual(result.context, ArbiterContext(topic="dispute", dispute_topic="order"))
+        self.assertEqual(session.post.call_count, 1)
+
+    async def test_vllm_uses_schema_without_relaxing_server_checks(self):
+        session = Mock()
+        session.post.return_value = provider_response(200, {"choices": [{"message": {
+            "content": '{"outcome":"recommend_payment","evidence":["attendance","rule","ledger"],'
+            '"explanation":"Проведите подтверждённое начисление."}',
+        }}]})
+        model = LocalArbiter(session, URL("http://inference:8000/v1"), "", "local-qwen")
+        result = await review(model, Dispute(minutes=(0,), hourly_rate=None, paid=False))
+        self.assertEqual((result.source, result.outcome), ("local", "needs_review"))
+        self.assertIn("минуты участия", result.explanation)
+        self.assertIn("ставку мероприятия", result.explanation)
+        self.assertIsNone(result.model_explanation)
+        sent = session.post.call_args
+        self.assertEqual(sent.args, ("http://inference:8000/v1/chat/completions",))
+        schema = sent.kwargs["json"]["response_format"]["json_schema"]["schema"]
+        self.assertFalse(schema["additionalProperties"])
+        self.assertNotIn("Authorization", sent.kwargs["headers"])
+
+    async def test_pshik_review_rejects_mismatched_amount_before_using_model(self):
+        arbiter = StubArbiter()
+        arbiter.recommend = AsyncMock(wraps=arbiter.recommend)
+        app = create_app(arbiter, api_token="bot", admin_token="admin", pshik_token="internal")
+        async with TestServer(app) as server, ClientSession() as session:
+            facts = {"confirmed_minutes": [90, 120], "hourly_rate": 6, "paid": False, "expected": 500}
+            endpoint = server.make_url("/internal/pshik/review")
+            async with session.post(endpoint, json=facts, headers={"Authorization": "Bearer bot"}) as response:
+                self.assertEqual(response.status, 401)
+            async with session.post(endpoint, json=facts, headers={"Authorization": "Bearer internal"}) as response:
+                self.assertEqual((await response.json())["outcome"], "needs_review")
+        arbiter.recommend.assert_not_awaited()
+
+    def test_cloudru_uses_its_own_model_and_key_setting(self):
+        variables = {
+            "HACK_COIN_API_TOKEN": "fixture-api", "HACK_COIN_DEMO_ADMIN_TOKEN": "fixture-admin",
+            "HACK_COIN_ARBITER": "cloudru", "GIGACHAT_CREDENTIALS": "fixture-other-provider",
+        }
+        with patch.dict(os.environ, variables, clear=True):
+            with self.assertRaisesRegex(StartupError, "CLOUDRU_API_KEY"):
+                Settings.from_env()
+            os.environ["CLOUDRU_API_KEY"] = "fixture-cloud-key"
+            settings = Settings.from_env()
+        self.assertEqual(settings.credentials, "fixture-cloud-key")
+        self.assertEqual(settings.model, CLOUDRU_DEFAULT_MODEL)
+
+    async def test_cloudru_uses_bearer_without_oauth_and_reuses_arbiter_rules(self):
+        session = Mock()
+        session.post.side_effect = [
+            provider_response(200, {"choices": [{"message": {
+                "content": '{"topic":"operation_reason","amount_psh":10}',
+            }}]}),
+            provider_response(200, {"choices": [{"message": {
+                "content": '{"outcome":"already_paid","evidence":["ledger"],'
+                '"explanation":"Запись уже есть в истории кошелька."}',
+            }}]}),
+            provider_response(401, {}),
+        ]
+        arbiter = CloudRuArbiter(session, "fixture-cloud-key")
+        operation = Transaction(
+            occurred_at=datetime.now(timezone.utc), amount=10, description="Учебная регистрация",
+        )
+        reply = await arbiter.chat("За что 10 PSH?", None, 164, [operation])
+        self.assertIn("Учебная регистрация", reply.answer)
+        decision = await arbiter.recommend(Dispute(minutes=(120,), hourly_rate=5, paid=True))
+        self.assertEqual(decision.outcome, "already_paid")
+        with self.assertLogs("arbiter_demo.arbiter", level="WARNING") as logs:
+            self.assertIsNone(await arbiter.chat("Какой баланс?", None, 164, [operation]))
+        self.assertNotIn("fixture-cloud-key", "\n".join(logs.output))
+        self.assertEqual(session.post.call_count, 3)
+        for request in session.post.call_args_list:
+            self.assertEqual(request.args, (CLOUDRU_COMPLETIONS_URL,))
+            self.assertEqual(request.kwargs["headers"]["Authorization"], "Bearer fixture-cloud-key")
+            self.assertEqual(request.kwargs["json"]["model"], CLOUDRU_DEFAULT_MODEL)
+            self.assertFalse(request.kwargs["allow_redirects"])
+
     def test_tls_loads_the_bundled_root_without_an_environment_override(self):
         with patch.dict(os.environ, {"GIGACHAT_CA_PEM": ""}):
             context = gigachat_tls()
@@ -316,17 +408,17 @@ class GigaChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("d26d2d0231b7c39f92cc738512ba54103519e4405d68b5bd703e9788ca8ecf31", trusted_fingerprints)
 
     async def test_only_server_facts_reach_the_answer_model(self):
-        question = "Откуда 21 PSH? Контрольная метка участника."
+        question = "Как подать обращение? Контрольная метка участника."
         session = Mock()
         session.post.side_effect = [
             provider_response(200, {
                 "access_token": "fixture-access", "expires_at": (time.time() + 1800) * 1000,
             }),
             provider_response(200, {"choices": [{"message": {
-                "content": '{"topic":"operation_reason","amount_psh":21}',
+                "content": '{"topic":"dispute"}',
             }}]}),
             provider_response(200, {"choices": [{"message": {
-                "content": "Начисление 21 PSH исправляет пропущенную выплату.",
+                "content": "Для проверки укажите мероприятие и дату участия.",
             }}]}),
         ]
         arbiter = GigaChatArbiter(session, "fixture-authorization", "GIGACHAT_API_PERS", "GigaChat-2")
@@ -345,9 +437,30 @@ class GigaChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(question, json.dumps(generation, ensure_ascii=False))
         self.assertNotIn("Контрольная метка", json.dumps(generation, ensure_ascii=False))
         self.assertNotIn("private-report-id", json.dumps(generation, ensure_ascii=False))
-        self.assertIn("Исправление пропущенного начисления", generation[1]["content"])
+        self.assertIn("Подать обращение", generation[1]["content"])
+        self.assertEqual(reply.context, ArbiterContext(topic="dispute"))
+        self.assertIn("мероприятие", reply.answer)
+
+    async def test_wallet_explanation_uses_one_completion(self):
+        session = Mock()
+        session.post.side_effect = [
+            provider_response(200, {
+                "access_token": "fixture-access", "expires_at": (time.time() + 1800) * 1000,
+            }),
+            provider_response(200, {"choices": [{"message": {
+                "content": '{"topic":"operation_reason","amount_psh":21}',
+            }}]}),
+        ]
+        arbiter = GigaChatArbiter(session, "fixture-authorization", "GIGACHAT_API_PERS", "GigaChat-2")
+        operation = Transaction(
+            occurred_at=datetime.now(timezone.utc), amount=21,
+            description="Исправление пропущенного начисления · обращение private-report-id",
+        )
+        reply = await arbiter.chat("За что 21 PSH?", None, 185, [operation])
+        self.assertIn("Исправление пропущенного начисления", reply.answer)
+        self.assertNotIn("private-report-id", reply.answer)
         self.assertEqual(reply.context, ArbiterContext(topic="operation_reason", amount_psh=21))
-        self.assertIn("21 PSH", reply.answer)
+        self.assertEqual(session.post.call_count, 2)
 
     async def test_question_about_telegram_bot_returns_fixed_guide(self):
         session = Mock()
@@ -361,6 +474,33 @@ class GigaChatTests(unittest.IsolatedAsyncioTestCase):
         reply = await arbiter.chat("Где проверить статус обращения в Telegram?", None, 164, [])
         self.assertEqual(reply.context, ArbiterContext(topic="bot_help"))
         self.assertIn("«Моих обращениях»", reply.answer)
+        self.assertEqual(session.post.call_count, 2)
+
+    async def test_provider_429_pauses_new_calls_without_retrying_402(self):
+        session = Mock()
+        session.post.side_effect = [
+            provider_response(200, {
+                "access_token": "fixture-access", "expires_at": (time.time() + 1800) * 1000,
+            }),
+            provider_response(429, {}, headers={"Retry-After": "30"}),
+        ]
+        arbiter = GigaChatArbiter(session, "fixture-authorization", "GIGACHAT_API_PERS", "GigaChat-2")
+        for _ in range(2):
+            with self.assertRaises(ModelBusy) as busy:
+                await arbiter.chat("Какой баланс?", None, 164, [])
+            self.assertGreaterEqual(busy.exception.retry_after, 29)
+        self.assertEqual(session.post.call_count, 2)
+
+        session = Mock()
+        session.post.side_effect = [
+            provider_response(200, {
+                "access_token": "fixture-access", "expires_at": (time.time() + 1800) * 1000,
+            }),
+            provider_response(402, {}),
+        ]
+        arbiter = GigaChatArbiter(session, "fixture-authorization", "GIGACHAT_API_PERS", "GigaChat-2")
+        with self.assertRaises(ModelQuotaExhausted):
+            await arbiter.chat("Какой баланс?", None, 164, [])
         self.assertEqual(session.post.call_count, 2)
 
     async def test_out_of_scope_and_unexpected_router_fields_stop_before_generation(self):
@@ -419,4 +559,37 @@ class GigaChatTests(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs("arbiter_demo.arbiter", level="WARNING"):
             outcome = await arbiter.recommend(Dispute(minutes=(90, 120), hourly_rate=6, paid=False))
         self.assertEqual(outcome.outcome, "needs_review")
-        self.assertEqual(session.post.call_count, 1)
+        self.assertEqual(session.post.call_count, 2)
+
+
+class ModelQueueTests(unittest.IsolatedAsyncioTestCase):
+    async def test_burst_of_250_calls_is_bounded_and_only_one_runs_at_a_time(self):
+        queue = ModelQueue()
+        release = asyncio.Event()
+        full = asyncio.Event()
+        active = peak = rejected = 0
+
+        async def submit():
+            nonlocal active, peak, rejected
+            try:
+                async with queue.slot():
+                    active += 1
+                    peak = max(active, peak)
+                    await release.wait()
+                    active -= 1
+                    return True
+            except ModelBusy:
+                rejected += 1
+                if rejected == 233:
+                    full.set()
+                return False
+
+        tasks = [asyncio.create_task(submit()) for _ in range(250)]
+        try:
+            await asyncio.wait_for(full.wait(), 2)
+        finally:
+            release.set()
+            results = await asyncio.gather(*tasks)
+        self.assertEqual(sum(results), 17)
+        self.assertEqual(rejected, 233)
+        self.assertEqual(peak, 1)
