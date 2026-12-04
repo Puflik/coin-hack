@@ -2,6 +2,8 @@ services:
   arbiter:
     build: .
     image: hack-coin-demo:local
+    ports:
+      - "127.0.0.1:8080:8080"
     environment:
       HACK_COIN_DEMO_HOST: 0.0.0.0
       HACK_COIN_API_TOKEN: ${HACK_COIN_API_TOKEN:-}
@@ -19,7 +21,6 @@ services:
 
   telegram:
     image: hack-coin-demo:local
-    profiles: [telegram]
     command: ["python", "-m", "tg_bot"]
     environment:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}

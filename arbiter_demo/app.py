@@ -211,8 +211,33 @@ async def health(_request: web.Request) -> web.Response:
 def create_app(arbiter: Arbiter, *, api_token: str, admin_token: str) -> web.Application:
     demo = DemoServer(arbiter, api_token, admin_token)
     app = web.Application(client_max_size=32_000)
+
+    async def pshik_review(request: web.Request) -> web.Response:
+        if not authorized(request, api_token):
+            logger.warning("Пшик: запрос на разбор отклонён: неверный служебный токен.")
+            return error(401, "unauthorized")
+        try:
+            data = await request.json()
+            if not isinstance(data.get("paid"), bool):
+                raise ValueError()
+            # Attendance is only supplied after independent confirmation by the platform.
+            minutes = data.get("confirmed_minutes", [])
+            rate = data.get("hourly_rate")
+            if not isinstance(minutes, list) or any(type(x) is not int or x < 0 for x in minutes):
+                raise ValueError()
+            if rate is not None and (type(rate) is not int or rate < 0):
+                raise ValueError()
+            logger.info("Пшик: получен запрос на разбор обращения.")
+            result = await review(arbiter, Dispute(tuple(minutes), rate, data["paid"]))
+            logger.info("Пшик: разбор завершён; исход %s, источник %s.", result.outcome, result.source)
+            return web.json_response(result.model_dump(mode="json"))
+        except (ValueError, TypeError, KeyError):
+            logger.warning("Пшик: запрос на разбор отклонён: некорректные данные.")
+            return error(400, "invalid_facts")
+
     app.add_routes([
         web.get("/health", health),
+        web.post("/internal/pshik/review", pshik_review),
         web.get("/api/v1/wallet/balance", demo.balance),
         web.get("/api/v1/wallet/history", demo.history),
         web.post("/api/v1/reports", demo.create_report),

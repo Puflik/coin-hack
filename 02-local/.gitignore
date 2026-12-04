@@ -1,0 +1,14 @@
+node_modules/
+node_modules-backup/
+node_modules-moved-backup/
+.pnpm-store/
+dist/
+build/
+network/besu/
+network/deployment-*.json
+.DS_Store
+*.log
+.env
+.idea/
+.vscode/
+__pycache__/

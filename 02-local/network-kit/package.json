@@ -1,0 +1,27 @@
+{
+  "name": "pshik-network",
+  "private": true,
+  "version": "2.0.0",
+  "description": "Закрытая сеть Пшик",
+  "type": "module",
+  "license": "MIT",
+  "packageManager": "pnpm@10.12.1",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "compile": "node scripts/compile.mjs --force",
+    "test": "node --test test/*.test.mjs",
+    "key": "node network/key.mjs",
+    "check": "node network/check.mjs",
+    "deploy": "node network/deploy.mjs",
+    "network:prepare": "node network/prepare.mjs"
+  },
+  "dependencies": {
+    "ethers": "6.13.5",
+    "solc": "0.8.28"
+  },
+  "devDependencies": {
+    "ganache": "7.9.2"
+  }
+}

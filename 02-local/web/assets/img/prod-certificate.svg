@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Именной лот НКИ — сертификат">
+  <rect width="512" height="512" rx="48" fill="#FFF6E7"/>
+  <!-- лист сертификата -->
+  <rect x="96" y="96" width="320" height="288" rx="20" fill="#FFFFFF" stroke="#3C2A20" stroke-width="10"/>
+  <rect x="122" y="122" width="268" height="236" rx="12" fill="none" stroke="#5EA646" stroke-width="8"/>
+  <!-- «текст» -->
+  <path d="M170 180 h172" stroke="#3C2A20" stroke-width="12" stroke-linecap="round"/>
+  <path d="M150 226 h212 M150 258 h212 M150 290 h150" stroke="#3C2A20" stroke-width="9" stroke-linecap="round" opacity="0.55"/>
+  <!-- печать-листик -->
+  <g transform="translate(318 306)">
+    <circle r="44" fill="#E8EFC3" stroke="#3C2A20" stroke-width="9"/>
+    <path d="M-20 18 C-20 -8 3 -23 23 -23 C23 3 4 20 -15 20 Z" fill="#5EA646" stroke="#3C2A20" stroke-width="7" stroke-linejoin="round"/>
+    <path d="M-20 18 C-14 1 -3 -8 11 -14" fill="none" stroke="#3C2A20" stroke-width="6" stroke-linecap="round"/>
+  </g>
+  <!-- медаль и ленты -->
+  <g transform="translate(382 380)">
+    <path d="M-34 -22 l-18 84 34 -18 34 18 -18 -84" fill="#F3ABB6" stroke="#3C2A20" stroke-width="8" stroke-linejoin="round"/>
+    <circle r="46" fill="#F4D34F" stroke="#3C2A20" stroke-width="10"/>
+    <path d="M-18 12 l7 -20 7 20 18 7 -18 7 -7 18 -7 -18 -18 -7 z" fill="#FFF6E7" stroke="#3C2A20" stroke-width="6" stroke-linejoin="round"/>
+  </g>
+  <!-- звёзды -->
+  <path d="M112 436 l7 17 17 7 -17 7 -7 17 -7 -17 -17 -7 17 -7 z" fill="#F4D34F" stroke="#3C2A20" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M428 92 l6 14 14 6 -14 6 -6 14 -6 -14 -14 -6 14 -6 z" fill="#F4D34F" stroke="#3C2A20" stroke-width="5" stroke-linejoin="round"/>
+</svg>
