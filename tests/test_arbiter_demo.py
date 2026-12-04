@@ -54,6 +54,10 @@ class ArbiterDemoTests(unittest.IsolatedAsyncioTestCase):
         await self.dispatcher.feed_update(self.bot, Update(update_id=self.message_id, message=message))
         return next(reply.text for reply in reversed(self.telegram.sent) if reply.chat_id == user_id)
 
+    async def open_report(self, *, user_id=101):
+        await self.send("Помощь", user_id=user_id)
+        return await self.send("Подать обращение", user_id=user_id)
+
     async def post_report(self, key, *, user_id=101, chat_id=None, text="Пропущено начисление"):
         headers = BOT_HEADERS | {"Idempotency-Key": key}
         payload = {"telegram_user_id": user_id, "chat_id": user_id if chat_id is None else chat_id, "text": text}
@@ -65,20 +69,53 @@ class ArbiterDemoTests(unittest.IsolatedAsyncioTestCase):
         async with self.http.post(url, headers=headers) as res:
             return res.status, await res.json()
 
+    async def get_reports(self, *, user_id=101, headers=BOT_HEADERS):
+        async with self.http.get(
+            self.server.make_url("/api/v1/reports"),
+            headers=headers, params={"telegram_user_id": user_id},
+        ) as res:
+            return res.status, await res.json()
+
+    async def wait_for_review(self, report_id, *, user_id=101):
+        async def watch():
+            while True:
+                status, reports = await self.get_reports(user_id=user_id)
+                self.assertEqual(status, 200)
+                for report in reports["items"]:
+                    if report["report_id"] == report_id and report["status"] != "in_review":
+                        return report
+                await asyncio.sleep(0.01)
+
+        return await asyncio.wait_for(watch(), timeout=2)
+
     async def test_full_telegram_dispute_and_operator_approval(self):
         self.assertIn("Выберите действие", await self.send("/start"))
         self.assertIn("101", await self.send("/id"))
         self.assertIn("Учебный баланс: 164", await self.send("Баланс"))
         self.assertIn("Учебная история", await self.send("История"))
-        self.assertIn("Опишите проблему", await self.send("Сообщить о проблеме"))
+        self.arbiter.chat = AsyncMock(return_value=ArbiterReply(
+            answer="Укажите мероприятие и дату. Затем нажмите «Подать обращение».",
+            context=ArbiterContext(topic="dispute"),
+        ))
+        await self.send("Помощь")
+        guide = await self.send("У меня нет начисления. Что делать?")
+        self.assertIn("Подать обращение", guide)
+        self.assertIn("Обращений пока нет", await self.send("Мои обращения"))
+        self.assertIn("Опишите проблему", await self.send("Подать обращение"))
         reply = await self.send("Помогал на мероприятии, выплата не пришла.")
-        self.assertIn("тестовая заглушка", reply)
-        self.assertIn("начислить 21 PSH", reply)
+        self.arbiter.chat.assert_awaited_once()
+        self.assertIn("Учебное обращение принято", reply)
+        self.assertIn("Мои обращения", reply)
         report_id = reply.splitlines()[0].split()[-1].rstrip(".")
+        self.assertEqual((await self.wait_for_review(report_id))["status"], "awaiting_approval")
+        reports = await self.send("Мои обращения")
+        self.assertIn("тестовая заглушка", reports)
+        self.assertIn("начислить 21 PSH", reports)
         self.assertIn("Учебный баланс: 164", await self.send("Баланс"))
         self.assertEqual((await self.approve(report_id, headers=BOT_HEADERS))[0], 401)
 
         _, second = await self.post_report("second-appeal")
+        await self.wait_for_review(second["report_id"])
         attempts = await asyncio.gather(self.approve(report_id), self.approve(second["report_id"]))
         self.assertEqual(sorted(status for status, _ in attempts), [200, 409])
         winner = next(body for status, body in attempts if status == 200)
@@ -86,9 +123,13 @@ class ArbiterDemoTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.approve(winner["report_id"]), (200, winner))
         self.assertIn("Учебный баланс: 185", await self.send("Баланс"))
         self.assertEqual((await self.send("История")).count("+21"), 1)
+        self.assertIn("Начислено 21 PSH", await self.send("Мои обращения"))
 
-        await self.send("Сообщить о проблеме")
-        self.assertIn("уже есть в истории", await self.send("Проверьте начисление ещё раз."))
+        await self.open_report()
+        next_reply = await self.send("Проверьте начисление ещё раз.")
+        next_id = next_reply.splitlines()[0].split()[-1].rstrip(".")
+        self.assertEqual((await self.wait_for_review(next_id))["status"], "already_paid")
+        self.assertIn("уже есть в истории", await self.send("Мои обращения"))
 
     async def test_three_accounts_have_independent_wallets_and_disputes(self):
         users = (101, 102, 103)
@@ -96,12 +137,19 @@ class ArbiterDemoTests(unittest.IsolatedAsyncioTestCase):
         for balance in balances:
             self.assertIn("Учебный баланс: 164", balance)
 
-        await asyncio.gather(*(self.send("Сообщить о проблеме", user_id=user_id) for user_id in users))
+        await asyncio.gather(*(self.open_report(user_id=user_id) for user_id in users))
         replies = await asyncio.gather(*(self.send("Коины не пришли.", user_id=user_id) for user_id in users))
-        for reply in replies:
-            self.assertIn("начислить 21 PSH", reply)
         report_ids = [reply.splitlines()[0].split()[-1].rstrip(".") for reply in replies]
         self.assertEqual(len(set(report_ids)), len(users))
+        for user_id, report_id in zip(users, report_ids):
+            self.assertEqual(
+                (await self.wait_for_review(report_id, user_id=user_id))["status"], "awaiting_approval",
+            )
+            listed = await self.send("Мои обращения", user_id=user_id)
+            self.assertIn(report_id, listed)
+            self.assertIn("начислить 21 PSH", listed)
+            for other_id in set(report_ids) - {report_id}:
+                self.assertNotIn(other_id, listed)
 
         for report_id, expected_balances in (
             (report_ids[0], (185, 164, 164)),
@@ -142,7 +190,9 @@ class ArbiterDemoTests(unittest.IsolatedAsyncioTestCase):
                 self.arbiter.recommend = AsyncMock(return_value=decision)
                 status, result = await self.post_report(key)
                 self.assertEqual(status, 201)
-                self.assertEqual(result["demo_review"]["outcome"], "needs_review")
+                report = await self.wait_for_review(result["report_id"])
+                self.assertEqual(report["status"], "needs_review")
+                self.assertEqual(report["demo_review"]["outcome"], "needs_review")
                 self.assertEqual(await self.approve(result["report_id"]), (409, {"code": "review_required"}))
         self.assertIn("Учебный баланс: 164", await self.send("Баланс"))
 
@@ -165,14 +215,17 @@ class ArbiterDemoTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("Выберите учебную ситуацию", await self.send("/demo"))
                 self.assertIn("Опишите проблему", await self.send(label))
                 reply = await self.send("Проверьте начисление.")
-                self.assertIn(f"Арбитр (GigaChat). {explanation}", reply)
-                self.assertIn(action, reply)
                 report_id = reply.splitlines()[0].split()[-1].rstrip(".")
+                await self.wait_for_review(report_id)
+                reports = await self.send("Мои обращения")
+                self.assertIn(f"Арбитр (GigaChat). {explanation}", reports)
+                self.assertIn(action, reports)
                 self.assertEqual((await self.approve(report_id))[0], approval_status)
         self.assertIn("Учебный баланс: 185", await self.send("Баланс"))
 
-    async def test_arbiter_chat_uses_own_wallet_and_keeps_context_until_cancel(self):
+    async def test_help_preserves_own_context_until_exit(self):
         _, report = await self.post_report("wallet-seed")
+        await self.wait_for_review(report["report_id"])
         self.assertEqual((await self.approve(report["report_id"]))[0], 200)
         first_answer = "Учебный баланс 185 PSH, последнее начисление 21 PSH."
         self.arbiter.chat = AsyncMock(side_effect=[
@@ -182,9 +235,14 @@ class ArbiterDemoTests(unittest.IsolatedAsyncioTestCase):
             ArbiterReply(answer="Для списания нужна операция на сервере."),
         ])
 
-        self.assertIn("GigaChat определяет тему", await self.send("/arbiter"))
         first_question = "Какой у меня баланс?"
+        self.assertIn("Помощь", await self.send(first_question))
+        self.arbiter.chat.assert_not_awaited()
+        await self.send("Помощь")
         self.assertEqual(await self.send(first_question), first_answer)
+        self.assertIsNone(self.arbiter.chat.call_args.args[1])
+        self.assertIn("Учебный баланс: 185", await self.send("Баланс"))
+        self.assertEqual(self.arbiter.chat.await_count, 1)
         self.assertIn("исправление", await self.send("А откуда последнее начисление?"))
         self.assertEqual(self.arbiter.chat.call_args.args[2], 185)
         self.assertEqual(
@@ -192,16 +250,58 @@ class ArbiterDemoTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(self.arbiter.chat.call_args.args[3][0].amount, 21)
 
-        await self.send("Арбитр", user_id=102)
+        await self.send("Помощь", user_id=102)
         self.assertIn("164", await self.send("А у меня?", user_id=102))
         self.assertEqual(self.arbiter.chat.call_args.args[1:3], (None, 164))
-        self.assertIn("завершён", await self.send("/cancel"))
-        await self.send("/arbiter")
+        self.assertIn("Контекст помощи очищен", await self.send("Отмена"))
+        self.assertIn("Помощь", await self.send("Почему?"))
+        self.assertEqual(self.arbiter.chat.await_count, 3)
+        await self.send("/help")
         self.assertIn("нужна операция", await self.send("Спиши 100 PSH."))
         self.assertEqual(self.arbiter.chat.call_args.args[1:3], (None, 185))
         await self.send("/cancel")
         self.assertIn("Учебный баланс: 185", await self.send("Баланс"))
 
+    async def test_unavailable_arbiter_keeps_wallet_access_and_accepts_report(self):
+        self.arbiter.chat = AsyncMock(return_value=None)
+        await self.send("/help")
+        self.assertIn("арбитр недоступен", await self.send("Что я заработал?"))
+        self.assertIn("Учебный баланс: 164", await self.send("Баланс"))
+        self.assertIn("Учебная история", await self.send("История"))
+
+        self.arbiter.recommend = AsyncMock(side_effect=RuntimeError("Provider unavailable"))
+        await self.send("Подать обращение")
+        receipt = await self.send("Пропустили начисление")
+        self.assertIn("Учебное обращение принято", receipt)
+        report_id = receipt.splitlines()[0].split()[-1].rstrip(".")
+        self.assertEqual((await self.wait_for_review(report_id))["status"], "needs_review")
+        self.assertIn("Нужна ручная проверка", await self.send("Мои обращения"))
+        self.arbiter.recommend.assert_awaited_once()
+
+    async def test_receipt_precedes_review_and_report_can_be_checked_while_waiting(self):
+        release = asyncio.Event()
+
+        async def slow_review(dispute):
+            await release.wait()
+            return Decision(outcome=dispute.expected_outcome(), evidence=["attendance", "rule", "ledger"])
+
+        self.arbiter.recommend = AsyncMock(side_effect=slow_review)
+        self.assertEqual((await self.get_reports(headers={}))[0], 401)
+        self.assertIn("Обращений пока нет", await self.send("Мои обращения"))
+        try:
+            status, receipt = await asyncio.wait_for(self.post_report("slow-review"), timeout=2)
+            self.assertEqual(status, 201)
+            self.assertIsNone(receipt["demo_review"])
+            report_id = receipt["report_id"]
+            self.assertEqual(await self.post_report("slow-review"), (200, receipt))
+            self.assertIn("На проверке", await self.send("Мои обращения"))
+            self.assertIn("Обращений пока нет", await self.send("Мои обращения", user_id=102))
+            self.assertEqual(await self.approve(report_id), (409, {"code": "review_required"}))
+            self.assertIn("Учебный баланс: 164", await self.send("Баланс"))
+        finally:
+            release.set()
+        self.assertEqual((await self.wait_for_review(report_id))["status"], "awaiting_approval")
+        self.arbiter.recommend.assert_awaited_once()
 
 def provider_response(status, body):
     response = Mock(status=status, json=AsyncMock(return_value=body))
@@ -248,6 +348,20 @@ class GigaChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Исправление пропущенного начисления", generation[1]["content"])
         self.assertEqual(reply.context, ArbiterContext(topic="operation_reason", amount_psh=21))
         self.assertIn("21 PSH", reply.answer)
+
+    async def test_question_about_telegram_bot_returns_fixed_guide(self):
+        session = Mock()
+        session.post.side_effect = [
+            provider_response(200, {
+                "access_token": "fixture-access", "expires_at": (time.time() + 1800) * 1000,
+            }),
+            provider_response(200, {"choices": [{"message": {"content": '{"topic":"bot_help"}'}}]}),
+        ]
+        arbiter = GigaChatArbiter(session, "fixture-authorization", "GIGACHAT_API_PERS", "GigaChat-2")
+        reply = await arbiter.chat("Где проверить статус обращения в Telegram?", None, 164, [])
+        self.assertEqual(reply.context, ArbiterContext(topic="bot_help"))
+        self.assertIn("«Моих обращениях»", reply.answer)
+        self.assertEqual(session.post.call_count, 2)
 
     async def test_out_of_scope_and_unexpected_router_fields_stop_before_generation(self):
         session = Mock()

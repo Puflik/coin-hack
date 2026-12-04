@@ -11,6 +11,7 @@ from aiohttp import ClientError, ClientSession
 from pydantic import BaseModel, ConfigDict
 
 from tg_bot.backend import ArbiterContext, ArbiterReply, DemoReview, ModelExplanation, Transaction
+from tg_bot.help_text import BOT_GUIDE
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +43,7 @@ ROUTE_PROMPT = """Определи тему вопроса участника «
 Верни только JSON с topic, а для operation_reason при необходимости добавь
 selection или amount_psh. Разрешённые темы:
 capabilities — чем может помочь арбитр, включая приветствие;
+bot_help — как пользоваться этим ботом в Telegram, где найти кнопки и команды;
 balance — баланс своего учебного кошелька и из чего он сложился;
 history — список своих операций;
 operation_reason — основание конкретной своей операции;
@@ -59,6 +61,7 @@ amount_psh — точная целая сумма, явно указанная �
 «А за что меньшее из этих начислений?» → {"topic":"operation_reason","selection":"smallest"}
 «Что за начисление на 10 PSH?» → {"topic":"operation_reason","amount_psh":10}
 «Какой у меня баланс?» → {"topic":"balance"}
+«Где найти историю операций в боте?» → {"topic":"bot_help"}
 Верни только JSON, без свободного текста и других полей."""
 
 CHAT_PROMPT = """Ты арбитр учебной системы «Хакатон-койн». Пользователь ждёт
@@ -68,18 +71,19 @@ CHAT_PROMPT = """Ты арбитр учебной системы «Хакато�
 обычным текстом без Markdown."""
 
 OUT_OF_SCOPE = (
-    "Я могу помочь с балансом, историей операций и оформлением спора по вашему учебному кошельку. "
-    "Задайте вопрос на одну из этих тем."
+    "Я могу помочь с этим ботом, балансом, историей операций и оформлением спора "
+    "по вашему учебному кошельку. Задайте вопрос на одну из этих тем."
 )
 CHAT_GUIDANCE = {
     "capabilities": (
-        "Я могу объяснить баланс и историю вашего учебного кошелька, подсказать, какие сведения нужны "
-        "для проверки спорного начисления, и помочь найти форму обращения. Операции подтверждает оператор."
+        "Я могу подсказать, как пользоваться ботом, объяснить баланс и историю вашего учебного кошелька "
+        "и помочь подать обращение по начислению. Операции подтверждает оператор."
     ),
+    "bot_help": BOT_GUIDE,
     "dispute": (
         "Для проверки спорного начисления укажите мероприятие, дату и основание выплаты. "
         "Если есть подтверждение участия, укажите, где его проверить. "
-        "Обращение подаётся через кнопку «Сообщить о проблеме»."
+        "Чтобы отправить сведения на проверку, в разделе «Помощь» нажмите «Подать обращение»."
     ),
     "write_request": (
         "В этом демо начисление подтверждает оператор. Арбитр объясняет операции и помогает подать обращение."
@@ -262,7 +266,7 @@ class GigaChatArbiter:
 
         transactions = transactions[:8]
         next_context = ArbiterContext(topic=route.topic)
-        if route.topic in ("write_request", "clarify"):
+        if route.topic in ("bot_help", "write_request", "clarify"):
             return ArbiterReply(answer=CHAT_GUIDANCE[route.topic], context=next_context)
         if route.topic == "operation_reason":
             operation = select_operation(route, transactions)

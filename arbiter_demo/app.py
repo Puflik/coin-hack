@@ -4,6 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from hmac import compare_digest
+from itertools import islice
 from typing import Annotated
 from uuid import uuid4
 
@@ -11,8 +12,8 @@ from aiohttp import web
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from tg_bot.backend import (
-    HISTORY_LIMIT, REPORT_TEXT_LIMIT, ArbiterContext, ArbiterQuestion,
-    Balance, DemoCase, History, ReportReceipt, Transaction,
+    HISTORY_LIMIT, REPORTS_LIMIT, REPORT_TEXT_LIMIT, ArbiterContext, ArbiterQuestion,
+    Balance, DemoCase, DemoReview, History, ReportList, ReportReceipt, ReportSummary, Transaction,
 )
 
 from .arbiter import Arbiter, Dispute, review
@@ -41,7 +42,20 @@ class ArbiterChatRequest(PrivateChatRequest):
 class Report:
     request: ReportRequest
     receipt: ReportReceipt
+    decision: DemoReview | None = None
     approved_amount: int | None = None
+
+    def summary(self, *, payout_exists: bool) -> ReportSummary:
+        report_id = self.receipt.report_id
+        if self.approved_amount is not None:
+            return ReportSummary(report_id=report_id, status="approved", amount=self.approved_amount)
+        if self.decision is None:
+            return ReportSummary(report_id=report_id, status="in_review")
+        if self.decision.outcome == "recommend_payment":
+            if payout_exists:
+                return ReportSummary(report_id=report_id, status="already_paid")
+            return ReportSummary(report_id=report_id, status="awaiting_approval", demo_review=self.decision)
+        return ReportSummary(report_id=report_id, status=self.decision.outcome, demo_review=self.decision)
 
 
 def error(status: int, code: str) -> web.Response:
@@ -88,6 +102,7 @@ class DemoServer:
         self.admin_token = admin_token
         self.wallets: defaultdict[int, DemoWallet] = defaultdict(DemoWallet)
         self.reports: dict[str, Report] = {}
+        self.review_tasks: set[asyncio.Task[None]] = set()
 
     def wallet_from_query(self, request: web.Request) -> DemoWallet | None:
         try:
@@ -119,6 +134,27 @@ class DemoServer:
         items = list(reversed(wallet.transactions[-limit:]))
         return web.json_response(History(items=items, demo=True).model_dump(mode="json"))
 
+    async def list_reports(self, request: web.Request) -> web.Response:
+        if not authorized(request, self.api_token):
+            return error(401, "unauthorized")
+        wallet = self.wallet_from_query(request)
+        if wallet is None:
+            return error(400, "invalid_telegram_user_id")
+        try:
+            limit = int(request.query.get("limit", str(REPORTS_LIMIT)))
+            if not 1 <= limit <= REPORTS_LIMIT:
+                raise ValueError
+        except ValueError:
+            return error(400, "invalid_limit")
+
+        recent_ids = islice(reversed(wallet.request_keys.values()), limit)
+        recent = (self.reports[report_id] for report_id in recent_ids)
+        items = [
+            report.summary(payout_exists=wallet.dispute(report.request.demo_case).paid)
+            for report in recent
+        ]
+        return web.json_response(ReportList(items=items, demo=True).model_dump(mode="json"))
+
     async def create_report(self, request: web.Request) -> web.Response:
         if not authorized(request, self.api_token):
             return error(401, "unauthorized")
@@ -140,15 +176,33 @@ class DemoServer:
                     return error(409, "idempotency_conflict")
                 return web.json_response(existing.receipt.model_dump(mode="json"))
 
-            decision = await review(self.arbiter, wallet.dispute(payload.demo_case))
-            receipt = ReportReceipt(report_id=uuid4().hex, status="accepted", demo_review=decision)
-            self.reports[receipt.report_id] = Report(payload, receipt)
+            receipt = ReportReceipt(report_id=uuid4().hex, status="accepted")
+            report = Report(payload, receipt)
+            self.reports[receipt.report_id] = report
             wallet.request_keys[key] = receipt.report_id
-            logger.info(
-                "Учебное обращение принято. Сценарий %s, арбитр %s, исход %s.",
-                payload.demo_case, decision.source, decision.outcome,
+            task = asyncio.create_task(self.review_report(report, wallet.dispute(payload.demo_case)))
+            self.review_tasks.add(task)
+            task.add_done_callback(self.review_tasks.discard)
+        logger.info("Учебное обращение принято. Сценарий %s.", payload.demo_case)
+        return web.json_response(receipt.model_dump(mode="json"), status=201)
+
+    async def review_report(self, report: Report, dispute: Dispute) -> None:
+        try:
+            decision = await review(self.arbiter, dispute)
+        except Exception as exc:
+            logger.warning("Учебное обращение требует ручной проверки (%s).", type(exc).__name__)
+            decision = DemoReview(
+                outcome="needs_review", source=self.arbiter.source,
+                explanation="Арбитр сейчас недоступен. Нужна ручная проверка обращения.",
             )
-            return web.json_response(receipt.model_dump(mode="json"), status=201)
+        report.decision = decision
+        logger.info("Учебное обращение проверено. Арбитр %s, исход %s.", decision.source, decision.outcome)
+
+    async def stop_reviews(self, _app: web.Application) -> None:
+        tasks = tuple(self.review_tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def chat(self, request: web.Request) -> web.Response:
         if not authorized(request, self.api_token):
@@ -184,7 +238,7 @@ class DemoServer:
                 dispute = wallet.dispute(report.request.demo_case)
                 if dispute.paid:
                     return error(409, "already_paid")
-                decision = report.receipt.demo_review
+                decision = report.decision
                 if (
                     decision is None or decision.outcome != "recommend_payment"
                     or dispute.expected_outcome() != "recommend_payment"
@@ -211,10 +265,12 @@ async def health(_request: web.Request) -> web.Response:
 def create_app(arbiter: Arbiter, *, api_token: str, admin_token: str) -> web.Application:
     demo = DemoServer(arbiter, api_token, admin_token)
     app = web.Application(client_max_size=32_000)
+    app.on_cleanup.append(demo.stop_reviews)
     app.add_routes([
         web.get("/health", health),
         web.get("/api/v1/wallet/balance", demo.balance),
         web.get("/api/v1/wallet/history", demo.history),
+        web.get("/api/v1/reports", demo.list_reports),
         web.post("/api/v1/reports", demo.create_report),
         web.post("/api/v1/demo/arbiter/chat", demo.chat),
         web.post("/api/v1/demo/reports/{report_id}/approve", demo.approve),

@@ -9,10 +9,13 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 from yarl import URL
 
 HISTORY_LIMIT = 10
+REPORTS_LIMIT = 3
 REPORT_TEXT_LIMIT = 2_000
 ARBITER_QUESTION_LIMIT = 1_000
 CoinAmount = Annotated[int, Field(ge=-(2**63), le=2**63 - 1)]
 DemoCase = Literal["missing_payment", "already_paid", "unconfirmed_participation"]
+ReportId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")]
+ReportStatus = Literal["in_review", "awaiting_approval", "needs_review", "already_paid", "approved"]
 ModelExplanation = Annotated[str, StringConstraints(strip_whitespace=True, min_length=8, max_length=400)]
 ArbiterQuestion = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=ARBITER_QUESTION_LIMIT)
@@ -55,16 +58,32 @@ class DemoReview(BaseModel):
 class ReportReceipt(BaseModel):
     model_config = ConfigDict(strict=True)
 
-    report_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")]
+    report_id: ReportId
     status: Literal["accepted"]
     demo_review: DemoReview | None = None
+
+
+class ReportSummary(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    report_id: ReportId
+    status: ReportStatus
+    amount: CoinAmount | None = None
+    demo_review: DemoReview | None = None
+
+
+class ReportList(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    items: Annotated[list[ReportSummary], Field(max_length=REPORTS_LIMIT)]
+    demo: bool = False
 
 
 class ArbiterContext(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
     topic: Literal[
-        "capabilities", "balance", "history", "operation_reason", "dispute",
+        "capabilities", "bot_help", "balance", "history", "operation_reason", "dispute",
         "write_request", "clarify", "out_of_scope",
     ]
     selection: Literal["latest", "oldest", "smallest", "largest"] | None = None
@@ -107,6 +126,8 @@ class Backend(Protocol):
 
     async def get_history(self, *, telegram_user_id: int) -> History | None: ...
 
+    async def get_reports(self, *, telegram_user_id: int) -> ReportList: ...
+
     async def create_report(
         self, *, telegram_user_id: int, chat_id: int, text: str, request_id: str,
         demo_case: DemoCase | None = None,
@@ -135,6 +156,9 @@ class StubBackend:
                 )
             ]
         )
+
+    async def get_reports(self, *, telegram_user_id: int) -> ReportList:
+        return ReportList(items=[], demo=True)
 
     async def create_report(
         self, *, telegram_user_id: int, chat_id: int, text: str, request_id: str,
@@ -170,6 +194,15 @@ class HttpBackend:
             "GET", "wallet/history", History,
             params={"telegram_user_id": telegram_user_id, "limit": HISTORY_LIMIT},
         )
+
+    async def get_reports(self, *, telegram_user_id: int) -> ReportList:
+        reports = await self._request(
+            "GET", "reports", ReportList,
+            params={"telegram_user_id": telegram_user_id, "limit": REPORTS_LIMIT},
+        )
+        if reports is None:
+            raise BackendError
+        return reports
 
     async def create_report(
         self, *, telegram_user_id: int, chat_id: int, text: str, request_id: str,
