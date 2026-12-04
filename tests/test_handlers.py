@@ -56,6 +56,10 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
     def last_reply(self, chat_id=101):
         return next(reply for reply in reversed(self.telegram.sent) if reply.chat_id == chat_id)
 
+    async def open_report(self, **kwargs):
+        await self.send("Помощь", **kwargs)
+        await self.send("Подать обращение", **kwargs)
+
     async def test_start_displays_menu_and_ignores_group_messages(self):
         await self.send("/start", chat_id=-200, chat_type="group")
         self.assertEqual(self.telegram.sent, [])
@@ -64,8 +68,18 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Тестовый режим", reply.text)
         self.assertEqual(
             [[button.text for button in row] for row in reply.reply_markup.keyboard],
-            [["Баланс", "История"], ["Сообщить о проблеме"]],
+            [["Баланс", "История"], ["Помощь", "Мои обращения"]],
         )
+
+    async def test_help_provides_bot_guide_without_an_arbiter(self):
+        await self.send("/help")
+        self.assertIn("подать обращение по начислению", self.last_reply().text)
+        await self.send("Как пользоваться ботом")
+        reply = self.last_reply()
+        self.assertIn("«История»", reply.text)
+        self.assertIn("«Подать обращение»", reply.text)
+        await self.send("Отмена")
+        self.assertIn("Контекст помощи очищен", self.last_reply().text)
 
     async def test_stub_balance_and_history_are_labeled_and_scoped(self):
         await asyncio.gather(
@@ -95,7 +109,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stub_report_requires_text_and_discloses_no_storage(self):
         self.backend.create_report = AsyncMock(wraps=self.backend.create_report)
-        await self.send("Сообщить о проблеме", user_id=101, chat_id=201)
+        await self.open_report(user_id=101, chat_id=201)
         self.assertIn("Опишите проблему", self.last_reply(201).text)
         await self.send(None, user_id=101, chat_id=201)
         await self.send(" " * 3, user_id=101, chat_id=201)
@@ -103,7 +117,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
         self.backend.create_report.assert_not_awaited()
         await self.send("  Меня пропустили  ", user_id=101, chat_id=201)
         self.backend.create_report.assert_awaited_once_with(
-            telegram_user_id=101, chat_id=201, text="Меня пропустили", request_id="telegram:123456:201:5"
+            telegram_user_id=101, chat_id=201, text="Меня пропустили", request_id="telegram:123456:201:6"
         )
         self.assertIn("Заглушка не сохраняет", self.last_reply(201).text)
         await self.send("Дополнение", user_id=101, chat_id=201)
@@ -111,8 +125,8 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cancel_does_not_send_and_other_users_have_separate_state(self):
         self.backend.create_report = AsyncMock(wraps=self.backend.create_report)
-        await self.send("Сообщить о проблеме", user_id=101)
-        await self.send("Сообщить о проблеме", user_id=102)
+        await self.open_report(user_id=101)
+        await self.open_report(user_id=102)
         await self.send("/cancel", user_id=101)
         self.assertIn("Ввод отменён", self.last_reply(101).text)
         await asyncio.gather(
@@ -136,7 +150,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
 
         self.backend.is_demo = False
         self.backend.create_report = AsyncMock(side_effect=submit)
-        await self.send("Сообщить о проблеме")
+        await self.open_report()
         pending = asyncio.create_task(self.send("Проблема"))
         try:
             await asyncio.wait_for(started.wait(), timeout=1)
@@ -155,7 +169,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
             ReportRejected("private data"),
             ReportReceipt(report_id="r-18", status="accepted"),
         ])
-        await self.send("Сообщить о проблеме")
+        await self.open_report()
         await self.send("Проблема")
         self.assertIn("Приём не подтверждён", self.last_reply().text)
         self.assertNotIn("private data", self.last_reply().text)
@@ -171,7 +185,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cancel_after_unconfirmed_report_discards_retry(self):
         self.backend.create_report = AsyncMock(side_effect=BackendError)
-        await self.send("Сообщить о проблеме")
+        await self.open_report()
         await self.send("Проблема")
         await self.send("Отмена")
         self.assertIn("Повтор отменён", self.last_reply().text)
