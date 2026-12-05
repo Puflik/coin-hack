@@ -1,0 +1,117 @@
+/* ==========================================================================
+   «Пшик» · стили живой версии: статус сети, запуск узла, табель,
+   кабинет ролей, обозреватель. Дополняют дизайн-систему прототипа.
+   ========================================================================== */
+
+.stat__value--text { font-size: var(--fs-body); font-weight: 600; line-height: 1.35; }
+.left { text-align: left; }
+.right { text-align: right; }
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.table-wrap .table { min-width: 520px; }
+.hash { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.86em; word-break: break-all; }
+.addr { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; word-break: break-all; }
+.linklike {
+  background: none; border: 0; padding: 0; font: inherit; color: var(--green-dark);
+  cursor: pointer; text-decoration: underline; text-underline-offset: 2px;
+}
+.page--wallet .card--glass .linklike { color: var(--yellow); }
+.spinner--sm { width: 16px; height: 16px; border-width: 2px; display: inline-block; vertical-align: middle; }
+.empty .badge { margin: 0 auto; }
+
+/* --- Статус сети --- */
+.net-pill {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 6px 12px; border-radius: var(--radius-pill);
+  background: rgba(94, 166, 70, 0.12); color: var(--green-dark);
+  font-size: var(--fs-micro); font-weight: 600; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.net-pill:hover { text-decoration: none; background: rgba(94, 166, 70, 0.2); }
+.net-pill__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px rgba(94, 166, 70, 0.25); }
+.net-pill--wait .net-pill__dot { background: var(--yellow); animation: pulse-dot 1.2s infinite; }
+.rail__foot .net-pill { align-self: flex-start; margin: 0 var(--sp-3) var(--sp-2); }
+.topbar .net-pill { margin-right: var(--sp-2); }
+.page--wallet .net-pill { background: rgba(255, 246, 231, 0.12); color: var(--cream); }
+@keyframes pulse-dot { 50% { opacity: 0.35; } }
+@media (max-width: 420px) { .topbar .net-pill { display: none; } }
+
+.net-card__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--sp-4); }
+.net-card__value { font-weight: 700; margin-top: 4px; }
+
+/* --- Запуск узла и допуск --- */
+.boot-card .progress { height: 8px; }
+.join-log { display: grid; gap: 6px; text-align: left; font-size: var(--fs-small); }
+.join-log__row { display: flex; align-items: center; gap: 8px; color: var(--text-2); }
+.join-log__row .icon { color: var(--green); flex: none; }
+.join-log__row--now { color: var(--text); font-weight: 600; }
+
+/* --- Табель --- */
+.att-list { display: grid; gap: var(--sp-3); }
+.att-row {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-3);
+  padding: var(--sp-3); border-radius: var(--radius-md); background: var(--cream-2);
+}
+.att-row__day { display: flex; align-items: flex-start; gap: var(--sp-3); cursor: pointer; }
+.att-row__day input { width: 20px; height: 20px; margin-top: 2px; accent-color: var(--green-dark); }
+.att-row__times { display: flex; align-items: center; gap: var(--sp-2); }
+.att-row__times .input { width: 112px; padding: 10px 12px; }
+
+/* --- Оплата по коду --- */
+.scan-box video { width: 100%; max-height: 320px; border-radius: var(--radius-md); background: #000; }
+.scan-frame {
+  width: 160px; height: 160px; margin: 0 auto; border-radius: 24px;
+  border: 2px dashed var(--wallet-line, rgba(255, 246, 231, 0.4));
+  display: grid; place-items: center; color: var(--yellow);
+}
+.scan-frame .icon--lg { width: 56px; height: 56px; }
+
+/* --- Биржа --- */
+.demo-card { border: 1px dashed rgba(60, 42, 32, 0.25); background: var(--surface-soft, var(--cream-2)); }
+
+/* --- Кабинет и обозреватель --- */
+.block-card { padding: var(--sp-4) var(--sp-5); }
+.block-card--focus { box-shadow: 0 0 0 3px var(--yellow), var(--shadow-card); }
+.block-tx {
+  display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
+  padding: var(--sp-3) 0; border-top: 1px solid rgba(60, 42, 32, 0.08); margin-top: var(--sp-3);
+}
+.block-tx--focus { background: rgba(255, 213, 79, 0.18); border-radius: var(--radius-sm); padding-left: var(--sp-2); }
+.danger-zone { border: 1px solid rgba(190, 60, 40, 0.25); }
+
+/* --- Подвал --- */
+.site-foot { padding: 0 var(--sp-4) calc(var(--tabbar-h) + var(--sp-6)); }
+.site-foot .container { border-top: 1px solid rgba(60, 42, 32, 0.1); padding-top: var(--sp-4); }
+.page--wallet .site-foot { color: var(--wallet-text-2); }
+.page--wallet .site-foot a { color: var(--yellow); }
+@media (min-width: 1024px) { .site-foot { padding-bottom: var(--sp-8); } }
+
+/* --- Правки оболочки --- */
+a.balance-item { color: inherit; text-decoration: none; }
+a.balance-item:hover { text-decoration: none; box-shadow: 0 0 0 2px var(--yellow); }
+.balance-break { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 1280px) { .balance-break { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.rail__foot .btn--block { padding: 12px 16px; font-size: var(--fs-small); min-height: 0; }
+.split > *, .col > * { min-width: 0; }
+.psh-card__row { gap: var(--sp-2); flex-wrap: wrap; }
+.psh-card__row .badge { white-space: normal; }
+.lot-row { min-width: 0; }
+.lot-row > span { min-width: 0; flex: 1 1 auto; }
+.lot-row .badge { flex: none; }
+.hero { overflow: hidden; }
+@media (max-width: 520px) {
+  .lot-row .badge { display: none; }
+  .psh-card__amount { font-size: 44px; }
+}
+
+.page--wallet .sheet, .page--wallet .sheet h3, .page--wallet .sheet p { color: #38291e; }
+.page--wallet .sheet .muted { color: #564638; }
+.page--wallet .breadcrumb { color: #fff2aa; }
+.page--wallet .code-line, .page--wallet .code-line .addr { color: #34291e; }
+.page--wallet .tx-row:is(:hover,:focus-visible) { background: #243f28; color: white; }
+.page--wallet .tx-row:is(:hover,:focus-visible) .tx-row__title { color: #fff3ae; }
+.page--wallet .tx-row .tx-row__meta { display: block; color: #e4efd8; }
+.wallet-id { grid-column: span 2; min-width: 0; text-align: left; }
+.wallet-id code { display: block; margin-top: .6rem; color: #fff6df; overflow-wrap: anywhere; }
+.reserve-art { float: right; width: 68px; height: 68px; object-fit: contain; margin: 0 0 8px 14px; }
+
+.page--wallet .card--glass .field__hint { color: #fff5dc; font-size: var(--fs-small); }

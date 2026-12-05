@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Мастер-класс «Паяльник»">
+  <rect width="512" height="512" rx="48" fill="#FFF6E7"/>
+  <!-- плата -->
+  <rect x="96" y="256" width="240" height="164" rx="22" fill="#5EA646" stroke="#3C2A20" stroke-width="10"/>
+  <rect x="132" y="292" width="72" height="52" rx="10" fill="#3E6B38" stroke="#3C2A20" stroke-width="8"/>
+  <circle cx="272" cy="318" r="20" fill="#F4D34F" stroke="#3C2A20" stroke-width="8"/>
+  <path d="M132 384 h60 M228 384 h84" stroke="#3C2A20" stroke-width="8" stroke-linecap="round"/>
+  <!-- паяльник -->
+  <g transform="rotate(-38 300 210)">
+    <rect x="272" y="96" width="56" height="150" rx="26" fill="#F4D34F" stroke="#3C2A20" stroke-width="10"/>
+    <rect x="286" y="236" width="28" height="52" rx="12" fill="#3C2A20"/>
+    <path d="M300 282 L300 322" stroke="#3C2A20" stroke-width="12" stroke-linecap="round"/>
+    <path d="M300 322 l-8 26 8 12 8 -12 z" fill="#F3ABB6" stroke="#3C2A20" stroke-width="7" stroke-linejoin="round"/>
+    <rect x="280" y="118" width="40" height="14" rx="7" fill="#3E6B38"/>
+  </g>
+  <!-- очки -->
+  <g>
+    <rect x="356" y="330" width="66" height="52" rx="18" fill="#E8EFC3" stroke="#3C2A20" stroke-width="9"/>
+    <rect x="428" y="330" width="66" height="52" rx="18" fill="#E8EFC3" stroke="#3C2A20" stroke-width="9"/>
+    <path d="M422 352 h12" stroke="#3C2A20" stroke-width="9" stroke-linecap="round"/>
+  </g>
+  <!-- катушка -->
+  <circle cx="122" cy="176" r="52" fill="#F3ABB6" stroke="#3C2A20" stroke-width="10"/>
+  <circle cx="122" cy="176" r="18" fill="#FFF6E7" stroke="#3C2A20" stroke-width="8"/>
+  <path d="M170 190 C210 200 220 230 214 252" fill="none" stroke="#3C2A20" stroke-width="8" stroke-linecap="round"/>
+  <!-- искры -->
+  <path d="M400 180 l6 15 15 6 -15 6 -6 15 -6 -15 -15 -6 15 -6 z" fill="#F4D34F" stroke="#3C2A20" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M340 108 l5 12 12 5 -12 5 -5 12 -5 -12 -12 -5 12 -5 z" fill="#F4D34F" stroke="#3C2A20" stroke-width="5" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,37 @@
+# Минимальный вариант: сайт/узел/REST и Telegram-бот без арбитра.
+# Пуш в арбитр отключается сам: PSH_ARBITER_TOKEN не задаётся.
+services:
+  pshik:
+    build: ./pshik
+    init: true
+    ports:
+      - "127.0.0.1:4184:4184"
+    environment:
+      HACK_COIN_API_TOKEN: ${HACK_COIN_API_TOKEN:?Set HACK_COIN_API_TOKEN}
+    volumes:
+      - pshik_data:/var/lib/pshik
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4184/').then(res => {if (!res.ok) process.exit(1)}).catch(() => process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      start_period: 30s
+      retries: 5
+
+  telegram:
+    profiles: [telegram]
+    build: .
+    init: true
+    command: ["python", "-m", "tg_bot"]
+    environment:
+      HACK_COIN_BACKEND: pshik
+      HACK_COIN_API_URL: http://pshik:4184
+      HACK_COIN_API_TOKEN: ${HACK_COIN_API_TOKEN:?Set HACK_COIN_API_TOKEN}
+      HACK_COIN_API_TIMEOUT: "35"
+      HACK_COIN_DEMO_CASES: "0"
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+    depends_on:
+      pshik:
+        condition: service_healthy
+
+volumes:
+  pshik_data:
