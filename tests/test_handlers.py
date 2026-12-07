@@ -60,6 +60,121 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
         await self.send("Помощь", **kwargs)
         await self.send("Подать обращение", **kwargs)
 
+    async def test_event_selection_survives_retry_and_rejects_stale_keyboard(self):
+        from tg_bot.backend import ReportPrograms
+        self.backend.is_pshik = True
+        self.dispatcher = create_dispatcher(self.backend)
+        self.addAsyncCleanup(self.dispatcher.emit_shutdown)
+        self.backend.get_report_programs = AsyncMock(return_value=ReportPrograms(
+            items=[{"id": 0, "title": "Семинар"}, {"id": 3, "title": "Семинар"}],
+        ))
+        self.backend.create_report = AsyncMock(side_effect=[
+            BackendUnavailable(), ReportReceipt(report_id="r", status="accepted"),
+        ])
+        await self.open_report()
+        await self.send("Начисление за событие")
+        self.backend.get_report_programs.assert_awaited_once_with(telegram_user_id=101)
+        buttons = self.last_reply().reply_markup.keyboard
+        self.assertNotEqual(buttons[0][0].text, buttons[1][0].text)
+        await self.send("№1 · Старое название")
+        self.assertIn("Выберите мероприятие", self.last_reply().text)
+        await self.send("/start")
+        self.assertEqual(buttons, self.last_reply().reply_markup.keyboard)
+        await self.send(buttons[0][0].text)
+        await self.send("Не пришли монеты")
+        await self.send("Повторить отправку")
+        first, retry = self.backend.create_report.await_args_list
+        self.assertEqual(first, retry)
+        self.assertEqual(first.kwargs["program"], 0)
+        self.assertEqual(first.kwargs["ref"], "")
+
+    async def test_catalog_unavailable_preserves_hash_and_skip(self):
+        self.backend.is_pshik = True
+        self.dispatcher = create_dispatcher(self.backend)
+        self.addAsyncCleanup(self.dispatcher.emit_shutdown)
+        self.backend.get_report_programs = AsyncMock(side_effect=BackendUnavailable)
+        self.backend.create_report = AsyncMock(wraps=self.backend.create_report)
+        tx = "0x" + "d" * 64
+        for choice, expected in [(tx, tx), ("Пропустить", "")]:
+            await self.open_report()
+            await self.send("Начисление за событие")
+            await self.send(choice)
+            await self.send("Не пришли монеты")
+            sent = self.backend.create_report.await_args.kwargs
+            self.assertEqual(sent["ref"], expected)
+            self.assertNotIn("program", sent)
+
+    async def test_minimum_decision_can_be_contested(self):
+        from tg_bot.backend import ReportList, ReportSummary
+        self.backend.is_pshik = True
+        self.dispatcher = create_dispatcher(self.backend)
+        self.addAsyncCleanup(self.dispatcher.emit_shutdown)
+        result = ReportSummary(report_id="r", status="resolved", resolution="В табеле 29 мин, минимум 30 мин.",
+                               revision="abcd1234-5678")
+        self.backend.get_reports = AsyncMock(return_value=ReportList(items=[result]))
+        self.backend.reply_to_case = AsyncMock(return_value=ReportSummary(report_id="r", status="needs_review"))
+        await self.send("Мои обращения")
+        self.assertIn("29 мин", self.last_reply().text)
+        self.assertIn("/reply abcd1234", self.last_reply().text)
+        await self.send("/reply abcd1234 Я отработал больше")
+        self.backend.reply_to_case.assert_awaited_once_with(
+            telegram_user_id=101, report_id="r", revision="abcd1234-5678", text="Я отработал больше")
+
+    async def test_receipt_shows_previous_payout_and_transaction_once(self):
+        from tg_bot.backend import ReportList, ReportSummary
+        tx = "0x" + "b" * 64
+        self.backend.is_pshik = True
+        self.dispatcher = create_dispatcher(self.backend)
+        self.addAsyncCleanup(self.dispatcher.emit_shutdown)
+        report = ReportSummary(report_id="r", status="already_paid", tx=tx, ref=tx, amount=21,
+                               revision="abcd1234-5678", calculation="По табелю 3 ч 30 мин по ставке 6 PSH/ч.")
+        self.backend.reply_to_case = AsyncMock()
+        self.backend.get_reports = AsyncMock(return_value=ReportList(items=[report]))
+        await self.send("Мои обращения")
+        self.assertIn("21 PSH", self.last_reply().text)
+        self.assertIn("3 ч 30 мин по ставке 6 PSH/ч", self.last_reply().text)
+        self.assertEqual(self.last_reply().text.count(tx), 1)
+        self.assertIn("/reply abcd1234", self.last_reply().text)
+        await self.send("/reply abcd1234 Речь о другой смене")
+        self.backend.reply_to_case.assert_awaited_once_with(
+            telegram_user_id=101, report_id="r", revision="abcd1234-5678", text="Речь о другой смене")
+
+    async def test_receipt_reply_shows_new_code_without_promising_manual_review(self):
+        from tg_bot.backend import ReportList, ReportSummary
+        self.backend.is_pshik = True
+        self.dispatcher = create_dispatcher(self.backend)
+        self.addAsyncCleanup(self.dispatcher.emit_shutdown)
+        tx = "0x" + "c" * 64
+        pending = ReportSummary(report_id="r", status="waiting_member", revision="12345678-1234")
+        self.backend.get_reports = AsyncMock(return_value=ReportList(items=[pending]))
+        self.backend.reply_to_case = AsyncMock(return_value=ReportSummary(
+            report_id="r", status="already_paid", tx=tx, amount=21, revision="87654321-4321"))
+        await self.send("/reply 12345678 Не пришли листики")
+        message = self.last_reply().text
+        self.assertIn("21 PSH", message)
+        self.assertIn(tx, message)
+        self.assertIn("/reply 87654321", message)
+        self.assertNotIn("повторно проверит", message)
+
+    async def test_reply_uses_the_current_users_pending_revision(self):
+        from tg_bot.backend import ReportList, ReportSummary
+        self.backend.is_pshik = True
+        self.dispatcher = create_dispatcher(self.backend)
+        self.addAsyncCleanup(self.dispatcher.emit_shutdown)
+        pending = ReportSummary(report_id="r", status="waiting_member", question="Когда была смена?",
+                                revision="abcd1234-5678")
+        self.backend.get_reports = AsyncMock(return_value=ReportList(items=[pending]))
+        self.backend.reply_to_case = AsyncMock()
+        await self.send("Мои обращения")
+        self.assertIn("/reply abcd1234", self.last_reply().text)
+        await self.send("/reply 12345678 Вечером")
+        self.backend.reply_to_case.assert_not_awaited()
+        await self.send("/reply ABCD1234 С 18 до 20")
+        self.backend.get_reports.assert_awaited_with(telegram_user_id=101, reply_code="abcd1234")
+        self.backend.reply_to_case.assert_awaited_once_with(
+            telegram_user_id=101, report_id="r", revision="abcd1234-5678", text="С 18 до 20")
+        self.assertIn("Уточнение принято", self.last_reply().text)
+
     async def test_start_displays_menu_and_ignores_group_messages(self):
         await self.send("/start", chat_id=-200, chat_type="group")
         self.assertEqual(self.telegram.sent, [])

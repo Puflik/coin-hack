@@ -12,14 +12,32 @@ HISTORY_LIMIT = 10
 REPORTS_LIMIT = 3
 REPORT_TEXT_LIMIT = 2_000
 ARBITER_QUESTION_LIMIT = 1_000
+REPORT_REF_LIMIT = 120
+ReportTopic = Literal["reward", "order", "transfer", "other"]
 CoinAmount = Annotated[int, Field(ge=-(2**63), le=2**63 - 1)]
 DemoCase = Literal["missing_payment", "already_paid", "unconfirmed_participation"]
 ReportId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")]
-ReportStatus = Literal["in_review", "awaiting_approval", "needs_review", "already_paid", "approved"]
+ReportStatus = Literal[
+    "in_review", "awaiting_approval", "needs_review", "already_paid", "approved",
+    "waiting_organizer", "waiting_member", "resolved", "rejected",
+]
 ModelExplanation = Annotated[str, StringConstraints(strip_whitespace=True, min_length=8, max_length=400)]
 ArbiterQuestion = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=ARBITER_QUESTION_LIMIT)
 ]
+
+
+class ReportProgram(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    id: Annotated[int, Field(ge=0)]
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
+
+
+class ReportPrograms(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    items: list[ReportProgram]
 
 
 class Balance(BaseModel):
@@ -37,6 +55,14 @@ class Transaction(BaseModel):
     description: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)
     ]
+    tx: Annotated[str, StringConstraints(pattern=r"^0x[a-fA-F0-9]{64}$")] | None = None
+    transaction_id: str | None = None
+    block: int | None = None
+    event_index: int | None = None
+    ref: int | None = None
+    kind: str | None = None
+    counterparty: Annotated[str, StringConstraints(pattern=r"^0x[a-fA-F0-9]{40}$")] | None = None
+    counterparty_name: Annotated[str, StringConstraints(max_length=100)] | None = None
 
 
 class History(BaseModel):
@@ -50,7 +76,7 @@ class DemoReview(BaseModel):
     model_config = ConfigDict(strict=True)
 
     outcome: Literal["recommend_payment", "already_paid", "needs_review"]
-    source: Literal["stub", "gigachat"]
+    source: Literal["stub", "gigachat", "local", "external"]
     explanation: Annotated[str, StringConstraints(min_length=1, max_length=500)]
     model_explanation: ModelExplanation | None = None
 
@@ -68,8 +94,24 @@ class ReportSummary(BaseModel):
 
     report_id: ReportId
     status: ReportStatus
+    question: str | None = None
+    resolution: Annotated[str, StringConstraints(min_length=1, max_length=400)] | None = None
+    calculation: Annotated[str, StringConstraints(min_length=1, max_length=240)] | None = None
+    revision: str | None = None
+    tx: Annotated[str, StringConstraints(pattern=r"^0x[a-fA-F0-9]{64}$")] | None = None
     amount: CoinAmount | None = None
     demo_review: DemoReview | None = None
+    review: DemoReview | None = None
+    topic: str | None = None
+    ref: Annotated[str, StringConstraints(max_length=REPORT_REF_LIMIT)] | None = None
+    text: Annotated[str, StringConstraints(max_length=REPORT_TEXT_LIMIT)] | None = None
+    created_at: AwareDatetime | None = None
+
+
+class LinkReceipt(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    linked: Literal[True]
 
 
 class ReportList(BaseModel):
@@ -88,6 +130,7 @@ class ArbiterContext(BaseModel):
     ]
     selection: Literal["latest", "oldest", "smallest", "largest"] | None = None
     amount_psh: CoinAmount | None = None
+    dispute_topic: ReportTopic | None = None
 
 
 class ArbiterReply(BaseModel):
@@ -111,8 +154,26 @@ class BackendUnavailable(BackendError):
     """Сервис временно недоступен или ответ не пришёл вовремя."""
 
 
+class BackendBusy(BackendUnavailable):
+    def __init__(self, retry_after: int) -> None:
+        self.retry_after = retry_after
+
+
+class BackendQuotaExhausted(BackendUnavailable):
+    pass
+
+
 class ReportRejected(BackendError):
     """Сервер отклонил текст по правилам валидации."""
+
+
+class WalletNotLinked(BackendError):
+    pass
+
+
+class LinkRejected(BackendError):
+    def __init__(self, *, already_linked: bool = False) -> None:
+        self.already_linked = already_linked
 
 
 class Backend(Protocol):
@@ -122,15 +183,25 @@ class Backend(Protocol):
     @property
     def has_demo_cases(self) -> bool: ...
 
+    @property
+    def is_pshik(self) -> bool: ...
+
+    async def link_wallet(self, *, telegram_user_id: int, chat_id: int, code: str) -> LinkReceipt: ...
+
     async def get_balance(self, *, telegram_user_id: int) -> Balance | None: ...
 
     async def get_history(self, *, telegram_user_id: int) -> History | None: ...
 
-    async def get_reports(self, *, telegram_user_id: int) -> ReportList: ...
+    async def reply_to_case(self, *, telegram_user_id: int, report_id: str, revision: str, text: str) -> ReportSummary: ...
+
+    async def get_report_programs(self, *, telegram_user_id: int) -> ReportPrograms: ...
+
+    async def get_reports(self, *, telegram_user_id: int, reply_code: str | None = None) -> ReportList: ...
 
     async def create_report(
         self, *, telegram_user_id: int, chat_id: int, text: str, request_id: str,
-        demo_case: DemoCase | None = None,
+        demo_case: DemoCase | None = None, topic: ReportTopic | None = None, ref: str | None = None,
+        program: int | None = None,
     ) -> ReportReceipt: ...
 
     async def ask_arbiter(
@@ -141,6 +212,10 @@ class Backend(Protocol):
 class StubBackend:
     is_demo = True
     has_demo_cases = False
+    is_pshik = False
+
+    async def link_wallet(self, *, telegram_user_id: int, chat_id: int, code: str) -> LinkReceipt:
+        raise LinkRejected
 
     async def get_balance(self, *, telegram_user_id: int) -> Balance:
         return Balance(amount=10 + telegram_user_id % 10)
@@ -157,12 +232,19 @@ class StubBackend:
             ]
         )
 
-    async def get_reports(self, *, telegram_user_id: int) -> ReportList:
+    async def reply_to_case(self, *, telegram_user_id: int, report_id: str, revision: str, text: str) -> ReportSummary:
+        raise ReportRejected
+
+    async def get_report_programs(self, *, telegram_user_id: int) -> ReportPrograms:
+        return ReportPrograms(items=[])
+
+    async def get_reports(self, *, telegram_user_id: int, reply_code: str | None = None) -> ReportList:
         return ReportList(items=[], demo=True)
 
     async def create_report(
         self, *, telegram_user_id: int, chat_id: int, text: str, request_id: str,
-        demo_case: DemoCase | None = None,
+        demo_case: DemoCase | None = None, topic: ReportTopic | None = None, ref: str | None = None,
+        program: int | None = None,
     ) -> ReportReceipt:
         return ReportReceipt(report_id="demo", status="accepted")
 
@@ -178,10 +260,21 @@ ResponseModel = TypeVar("ResponseModel", bound=BaseModel)
 class HttpBackend:
     is_demo = False
 
-    def __init__(self, session: ClientSession, base_url: URL, *, has_demo_cases: bool = False) -> None:
+    def __init__(
+        self, session: ClientSession, base_url: URL, *, has_demo_cases: bool = False, is_pshik: bool = False,
+    ) -> None:
         self._session = session
         self._base_url = base_url
-        self.has_demo_cases = has_demo_cases
+        self.has_demo_cases = has_demo_cases and not is_pshik
+        self.is_pshik = is_pshik
+
+    async def link_wallet(self, *, telegram_user_id: int, chat_id: int, code: str) -> LinkReceipt:
+        receipt = await self._request(
+            "POST", "links", LinkReceipt, body={"telegram_user_id": telegram_user_id, "chat_id": chat_id, "code": code},
+        )
+        if receipt is None:
+            raise BackendError
+        return receipt
 
     async def get_balance(self, *, telegram_user_id: int) -> Balance | None:
         return await self._request(
@@ -195,22 +288,47 @@ class HttpBackend:
             params={"telegram_user_id": telegram_user_id, "limit": HISTORY_LIMIT},
         )
 
-    async def get_reports(self, *, telegram_user_id: int) -> ReportList:
-        reports = await self._request(
-            "GET", "reports", ReportList,
-            params={"telegram_user_id": telegram_user_id, "limit": REPORTS_LIMIT},
+    async def reply_to_case(self, *, telegram_user_id: int, report_id: str, revision: str, text: str) -> ReportSummary:
+        result = await self._request(
+            "POST", "reports/reply", ReportSummary,
+            body={"telegram_user_id": telegram_user_id, "chat_id": telegram_user_id,
+                  "id": report_id, "revision": revision, "text": text},
         )
+        if result is None:
+            raise BackendError
+        return result
+
+    async def get_report_programs(self, *, telegram_user_id: int) -> ReportPrograms:
+        programs = await self._request(
+            "GET", "reports/programs", ReportPrograms, params={"telegram_user_id": telegram_user_id},
+        )
+        if programs is None:
+            raise WalletNotLinked
+        return programs
+
+    async def get_reports(self, *, telegram_user_id: int, reply_code: str | None = None) -> ReportList:
+        params: dict[str, int | str] = {"telegram_user_id": telegram_user_id, "limit": REPORTS_LIMIT}
+        if reply_code is not None:
+            params["reply_code"] = reply_code
+        reports = await self._request("GET", "reports", ReportList, params=params)
         if reports is None:
             raise BackendError
         return reports
 
     async def create_report(
         self, *, telegram_user_id: int, chat_id: int, text: str, request_id: str,
-        demo_case: DemoCase | None = None,
+        demo_case: DemoCase | None = None, topic: ReportTopic | None = None, ref: str | None = None,
+        program: int | None = None,
     ) -> ReportReceipt:
         body = {"telegram_user_id": telegram_user_id, "chat_id": chat_id, "text": text}
         if demo_case is not None:
             body["demo_case"] = demo_case
+        if topic is not None:
+            body["topic"] = topic
+        if ref is not None:
+            body["ref"] = ref
+        if program is not None:
+            body["program"] = program
         receipt = await self._request(
             "POST", "reports", ReportReceipt,
             body=body,
@@ -240,7 +358,7 @@ class HttpBackend:
         endpoint: str,
         model: type[ResponseModel],
         *,
-        params: dict[str, int] | None = None,
+        params: dict[str, int | str] | None = None,
         body: dict[str, Any] | None = None,
         idempotency_key: str | None = None,
     ) -> ResponseModel | None:
@@ -251,19 +369,32 @@ class HttpBackend:
                 method, url, params=params, json=body, headers=headers, allow_redirects=False
             ) as response:
                 status = response.status
-                if status in {408, 429} or 500 <= status <= 599:
+                if status == 429:
+                    try:
+                        retry_after = int(response.headers.get("Retry-After", "2"))
+                    except ValueError:
+                        retry_after = 2
+                    raise BackendBusy(max(2, min(retry_after, 86400)))
+                if status == 402:
+                    raise BackendQuotaExhausted
+                if status == 408 or 500 <= status <= 599:
                     raise BackendUnavailable
                 expected_statuses = {200} if method == "GET" else {200, 201}
                 if status in expected_statuses:
                     return model.model_validate_json(await response.read())
-                if method == "POST" and status in {400, 422}:
+                if method == "POST" and status in {400, 409, 422}:
                     error = ErrorResponse.model_validate_json(await response.read())
+                    if endpoint == "links" and error.code in {"invalid_code", "already_linked"}:
+                        raise LinkRejected(already_linked=error.code == "already_linked")
                     if error.code == "invalid_report":
                         raise ReportRejected
-                if method == "GET" and status == 404:
+                if status == 404:
                     error = ErrorResponse.model_validate_json(await response.read())
                     if error.code == "wallet_not_found":
-                        return None
+                        if self.is_pshik:
+                            raise WalletNotLinked
+                        if method == "GET":
+                            return None
                 raise BackendError
         except ValidationError:
             raise BackendError from None
