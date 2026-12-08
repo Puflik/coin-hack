@@ -175,6 +175,46 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
             telegram_user_id=101, report_id="r", revision="abcd1234-5678", text="С 18 до 20")
         self.assertIn("Уточнение принято", self.last_reply().text)
 
+    async def test_connected_start_and_missing_wallet_use_the_right_login_mode(self):
+        from tg_bot.backend import WalletNotLinked
+        self.backend.is_pshik = True
+        self.backend.is_demo = False
+        self.backend.login_url = "https://example.org/telegram/login"
+        await self.send("/start")
+        self.assertIn("11 PSH", self.last_reply().text)
+        self.assertNotIn("/link", self.last_reply().text)
+        self.backend.get_balance = AsyncMock(side_effect=WalletNotLinked)
+        for command in ["/start", "Баланс"]:
+            await self.send(command)
+            self.assertIn(self.backend.login_url, self.last_reply().text)
+        self.backend.login_url = None
+        await self.send("Баланс")
+        self.assertIn("/link", self.last_reply().text)
+
+    async def test_no_manual_code_redeemed_in_login_mode(self):
+        from tg_bot.handlers import link_wallet
+        from aiogram.filters import CommandObject
+        self.backend.login_url = "https://example.org/telegram/login"
+        self.backend.link_wallet = AsyncMock()
+        message = AsyncMock()
+        await link_wallet(message, User(id=101, first_name="Тест", is_bot=False),
+                          CommandObject(command="link", args="a" * 40), self.backend)
+        self.backend.link_wallet.assert_not_awaited()
+        self.assertIn(self.backend.login_url, message.answer.await_args.args[0])
+
+    async def test_welcome_is_only_sent_to_linked_wallet_and_handles_block(self):
+        from aiogram.exceptions import TelegramForbiddenError
+        from tg_bot.handlers import greet_linked, MENU
+        self.assertTrue(await greet_linked(self.bot, self.backend, 101))
+        self.assertEqual(self.last_reply().reply_markup, MENU)
+        self.assertIn("11 PSH", self.last_reply().text)
+        bot = AsyncMock()
+        bot.send_message.side_effect = TelegramForbiddenError(method=self.last_reply(), message="blocked")
+        self.assertFalse(await greet_linked(bot, self.backend, 101))
+        self.backend.get_balance = AsyncMock(side_effect=BackendUnavailable)
+        self.assertFalse(await greet_linked(bot, self.backend, 102))
+        self.assertEqual(bot.send_message.await_count, 1)
+
     async def test_start_displays_menu_and_ignores_group_messages(self):
         await self.send("/start", chat_id=-200, chat_type="group")
         self.assertEqual(self.telegram.sent, [])

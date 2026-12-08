@@ -80,6 +80,9 @@ class Settings:
     server_timeout: int = 5
     has_demo_cases: bool = False
     is_pshik: bool = False
+    login_origin: str = ""
+    login_secret: str = ""
+    login_port: int = 4185
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -88,6 +91,20 @@ class Settings:
             raise StartupError("Задайте переменную TELEGRAM_BOT_TOKEN.")
 
         mode = os.environ.get("HACK_COIN_BACKEND", "stub").strip().lower()
+        login_origin = os.getenv("PSH_TELEGRAM_ORIGIN", "").strip().rstrip("/")
+        login_secret = os.getenv("TELEGRAM_LOGIN_SECRET", "").strip()
+        login_port = 4185
+        if login_origin or login_secret:
+            try:
+                public = URL(login_origin)
+                login_port = int(os.getenv("TELEGRAM_LOGIN_PORT", "4185"))
+                if (mode != "pshik" or not login_secret or login_secret == telegram_token or
+                        public.scheme != "https" or str(public.origin()) != login_origin or
+                        not 1 <= login_port <= 65535):
+                    raise ValueError
+            except ValueError:
+                raise StartupError("Проверьте режим pshik, PSH_TELEGRAM_ORIGIN (HTTPS), "
+                                   "TELEGRAM_LOGIN_SECRET и TELEGRAM_LOGIN_PORT.") from None
         if mode == "stub":
             return cls(telegram_token, None, "")
         if mode not in {"http", "pshik"}:
@@ -112,10 +129,13 @@ class Settings:
         server_token = os.environ.get("HACK_COIN_API_TOKEN", "").strip()
         if mode == "pshik" and len(server_token) < 32:
             raise StartupError("Для API Пшика нужен HACK_COIN_API_TOKEN длиной не менее 32 символов.")
+        if login_origin and server_token == login_secret:
+            raise StartupError("Для Telegram Login нужен отдельный секрет.")
         return cls(
             telegram_token, server_url, server_token, server_timeout,
             has_demo_cases=os.environ.get("HACK_COIN_DEMO_CASES") == "1" and mode == "http",
             is_pshik=mode == "pshik",
+            login_origin=login_origin, login_secret=login_secret, login_port=login_port,
         )
 
 
@@ -130,9 +150,19 @@ async def poll(bot: Bot, settings: Settings) -> None:
 
     headers = {"Authorization": f"Bearer {settings.server_token}"} if settings.server_token else None
     async with ClientSession(timeout=ClientTimeout(total=settings.server_timeout), headers=headers) as session:
-        await run_dispatcher(bot, HttpBackend(
+        backend = HttpBackend(
             session, settings.server_url, has_demo_cases=settings.has_demo_cases, is_pshik=settings.is_pshik,
-        ))
+            login_url=settings.login_origin + "/telegram/login" if settings.login_origin else None,
+        )
+        if settings.login_origin:
+            try:
+                from .login import login_server
+            except ImportError:
+                raise StartupError("Установите зависимости из tg_bot/requirements-login.txt.") from None
+            async with login_server(bot, backend, settings):
+                await run_dispatcher(bot, backend)
+        else:
+            await run_dispatcher(bot, backend)
 
 
 async def run_dispatcher(bot: Bot, backend: Backend) -> None:

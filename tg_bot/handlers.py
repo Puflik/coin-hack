@@ -2,8 +2,9 @@ import logging
 import re
 from datetime import timezone
 
-from aiogram import Dispatcher, F, Router
+from aiogram import Bot, Dispatcher, F, Router
 from aiogram.enums import ChatType
+from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, CommandObject, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -89,6 +90,31 @@ HELP_PROMPT = "Здесь можно узнать, как пользоватьс
 HELP_QUESTION_PROMPT = "Напишите вопрос о боте, кошельке или начислении."
 
 
+def link_guide(backend: Backend) -> str:
+    if backend.login_url:
+        return ("Войдите в кошелёк «Пшика» в браузере и откройте ссылку в этом же браузере. "
+                "Выберите «Подключить Telegram» и подтвердите свой аккаунт.\n" + backend.login_url)
+    return LINK_GUIDE
+
+
+def welcome(amount: int | None) -> str:
+    line = f"\nБаланс — {amount} PSH." if amount is not None else ""
+    return ("Кошелёк «Пшика» подключён." + line +
+            "\nВ «Истории» можно проверить начисления, а в «Помощи» — задать вопрос или подать обращение.")
+
+
+async def greet_linked(bot: Bot, backend: Backend, user_id: int) -> bool:
+    # Called only after the backend has committed the link and the user opted in.
+    try:
+        balance = await backend.get_balance(telegram_user_id=user_id)
+        if balance is None:
+            return False
+        await bot.send_message(user_id, welcome(balance.amount), reply_markup=MENU)
+    except (BackendError, TelegramAPIError, TimeoutError):
+        return False
+    return True
+
+
 class Help(StatesGroup):
     active = State()
 
@@ -163,10 +189,20 @@ async def start(message: Message, state: FSMContext, backend: Backend) -> None:
         elif backend.has_demo_cases:
             text += "\n«Помощь» откроет диалог с арбитром. Учебные ситуации — /demo."
         elif backend.is_pshik:
+            try:
+                balance = await backend.get_balance(telegram_user_id=message.from_user.id)
+            except WalletNotLinked:
+                balance = None
+            except BackendError:
+                await message.answer(UNAVAILABLE, reply_markup=MENU)
+                return
+            if balance is not None:
+                await message.answer(welcome(balance.amount), reply_markup=MENU)
+                return
             text = (
                 "Привет! Я Пшик-бот 🌿\n\n"
                 "Здесь можно посмотреть баланс, найти операцию в истории или задать вопрос арбитру. "
-                "Статусы обращений есть в разделе «Мои обращения».\n\n" + LINK_GUIDE
+                "Статусы обращений есть в разделе «Мои обращения».\n\n" + link_guide(backend)
             )
         await message.answer(text, reply_markup=MENU)
         logger.info("Меню /start отправлено.")
@@ -185,8 +221,8 @@ async def show_user_id(message: Message, event_from_user: User) -> None:
 
 async def link_wallet(message: Message, event_from_user: User, command: CommandObject, backend: Backend) -> None:
     code = (command.args or "").strip()
-    if not re.fullmatch(r"[a-f0-9]{40}", code):
-        await message.answer(LINK_GUIDE)
+    if backend.login_url or not re.fullmatch(r"[a-f0-9]{40}", code):
+        await message.answer(link_guide(backend))
         return
     try:
         await backend.link_wallet(telegram_user_id=event_from_user.id, chat_id=message.chat.id, code=code)
@@ -225,7 +261,7 @@ async def show_balance(message: Message, event_from_user: User, backend: Backend
     try:
         balance = await backend.get_balance(telegram_user_id=event_from_user.id)
     except WalletNotLinked:
-        await message.answer(LINK_GUIDE)
+        await message.answer(link_guide(backend))
     except BackendUnavailable:
         logger.warning("Баланс: сервер временно недоступен.")
         await message.answer(UNAVAILABLE)
@@ -246,7 +282,7 @@ async def show_history(message: Message, event_from_user: User, backend: Backend
     try:
         history = await backend.get_history(telegram_user_id=event_from_user.id)
     except WalletNotLinked:
-        await message.answer(LINK_GUIDE)
+        await message.answer(link_guide(backend))
     except BackendUnavailable:
         logger.warning("История: сервер временно недоступен.")
         await message.answer(UNAVAILABLE)
@@ -318,7 +354,7 @@ async def show_reports(message: Message, event_from_user: User, backend: Backend
     try:
         reports = await backend.get_reports(telegram_user_id=event_from_user.id)
     except WalletNotLinked:
-        await message.answer(LINK_GUIDE)
+        await message.answer(link_guide(backend))
         return
     except BackendUnavailable:
         logger.warning("Обращения: сервер временно недоступен.")
@@ -419,7 +455,7 @@ async def read_report_topic(message: Message, state: FSMContext, event_from_user
         try:
             catalog = await backend.get_report_programs(telegram_user_id=event_from_user.id)
         except WalletNotLinked:
-            await message.answer(LINK_GUIDE)
+            await message.answer(link_guide(backend))
             return
         except BackendError:
             # Older servers still accept the original reference-only form.
@@ -496,7 +532,7 @@ async def read_arbiter_question(
             telegram_user_id=event_from_user.id, chat_id=message.chat.id, question=question, context=context,
         )
     except WalletNotLinked:
-        await message.answer(LINK_GUIDE)
+        await message.answer(link_guide(backend))
         return
     except BackendBusy as exc:
         await message.answer(
@@ -561,7 +597,7 @@ async def send_report(
             **case_options,
         )
     except WalletNotLinked:
-        await message.answer(LINK_GUIDE + " Затем нажмите «Повторить отправку».", reply_markup=RETRY_MENU)
+        await message.answer(link_guide(backend) + " Затем нажмите «Повторить отправку».", reply_markup=RETRY_MENU)
         return
     except ReportRejected:
         logger.warning("Обращение отклонено сервером.")

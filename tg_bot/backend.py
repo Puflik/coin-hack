@@ -177,6 +177,8 @@ class LinkRejected(BackendError):
 
 
 class Backend(Protocol):
+    login_url: str | None
+
     @property
     def is_demo(self) -> bool: ...
 
@@ -210,6 +212,7 @@ class Backend(Protocol):
 
 
 class StubBackend:
+    login_url: str | None = None
     is_demo = True
     has_demo_cases = False
     is_pshik = False
@@ -262,7 +265,9 @@ class HttpBackend:
 
     def __init__(
         self, session: ClientSession, base_url: URL, *, has_demo_cases: bool = False, is_pshik: bool = False,
+        login_url: str | None = None,
     ) -> None:
+        self.login_url = login_url
         self._session = session
         self._base_url = base_url
         self.has_demo_cases = has_demo_cases and not is_pshik
