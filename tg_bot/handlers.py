@@ -9,8 +9,9 @@ from aiogram.filters import Command, CommandObject, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage, SimpleEventIsolation
-from aiogram.types import KeyboardButton, Message, ReplyKeyboardMarkup, User
+from aiogram.types import CallbackQuery, KeyboardButton, Message, ReplyKeyboardMarkup, User
 
+from .alerts import RewardWatcher, parse_button, rewards
 from .backend import (
     ARBITER_QUESTION_LIMIT, REPORT_REF_LIMIT, REPORTS_LIMIT, REPORT_TEXT_LIMIT, Backend, BackendBusy, BackendError,
     BackendQuotaExhausted, BackendUnavailable, DemoCase, DemoReview, LinkRejected, ReportRejected, ReportStatus,
@@ -109,7 +110,7 @@ async def greet_linked(bot: Bot, backend: Backend, user_id: int) -> bool:
         balance = await backend.get_balance(telegram_user_id=user_id)
         if balance is None:
             return False
-        await bot.send_message(user_id, welcome(balance.amount), reply_markup=MENU)
+        await bot.send_message(user_id, welcome(balance.amount) + "\nУведомления — /notify_on или /notify_off.", reply_markup=MENU)
     except (BackendError, TelegramAPIError, TimeoutError):
         return False
     return True
@@ -126,9 +127,9 @@ class Report(StatesGroup):
     pending = State()
 
 
-def create_dispatcher(backend: Backend) -> Dispatcher:
+def create_dispatcher(backend: Backend, watcher: RewardWatcher | None = None) -> Dispatcher:
     dispatcher = Dispatcher(
-        storage=MemoryStorage(), events_isolation=SimpleEventIsolation(), backend=backend
+        storage=MemoryStorage(), events_isolation=SimpleEventIsolation(), backend=backend, watcher=watcher
     )
     dispatcher.include_router(create_router(has_demo_cases=backend.has_demo_cases, is_pshik=backend.is_pshik))
     return dispatcher
@@ -141,6 +142,8 @@ def create_router(*, has_demo_cases: bool = False, is_pshik: bool = False) -> Ro
     router.message.register(start, CommandStart())
     if is_pshik:
         router.message.register(link_wallet, Command("link"))
+        router.message.register(notifications, Command("notify_on", "notify_off"))
+        router.callback_query.register(reward_button, F.data.startswith("reward:"))
         router.message.register(reply_to_case, menu_states, Command("reply"))
     router.message.register(show_user_id, Command("id"))
     router.message.register(cancel, Command("cancel"))
@@ -170,6 +173,56 @@ def create_router(*, has_demo_cases: bool = False, is_pshik: bool = False) -> Ro
     return router
 
 
+async def notifications(message: Message, event_from_user: User, command: CommandObject,
+                        backend: Backend, watcher: RewardWatcher | None) -> None:
+    if watcher is None:
+        await message.answer("Уведомления на этом сервере недоступны.")
+        return
+    if command.command == "notify_off":
+        watcher.disable(event_from_user.id)
+        await message.answer("Уведомления отключены. Включить снова — /notify_on.")
+        return
+    try:
+        await watcher.enable(event_from_user.id)
+    except WalletNotLinked:
+        await message.answer(link_guide(backend))
+    except BackendError:
+        await message.answer(UNAVAILABLE)
+    else:
+        await message.answer("Уведомления о начислениях включены до перезапуска бота. Отключить — /notify_off.")
+
+
+async def reward_button(query: CallbackQuery, state: FSMContext, backend: Backend) -> None:
+    parsed = parse_button(query.data or "")
+    message = query.message
+    if (not parsed or not isinstance(message, Message) or message.chat.type != ChatType.PRIVATE
+            or message.chat.id != query.from_user.id):
+        await query.answer("Откройте уведомление в своём чате с ботом.")
+        return
+    action, tx = parsed
+    if action == "appeal" and await state.get_state() not in {None, Help.active.state}:
+        await query.answer("Завершите или отмените текущее обращение.", show_alert=True)
+        return
+    await query.answer()
+    try:
+        history = await backend.get_history(telegram_user_id=query.from_user.id)
+    except BackendError:
+        await message.answer(UNAVAILABLE)
+        return
+    item = rewards(history).get(tx) if history else None
+    if item is None:
+        await message.answer("Начисления нет в последних операциях. Для проверки откройте «Помощь».")
+        return
+    if action == "info":
+        when = item.occurred_at.astimezone(timezone.utc)
+        await message.answer(f"{item.description} · +{item.amount} PSH\n{when:%d.%m.%Y %H:%M} UTC\nКвитанция: {tx}")
+        return
+    await state.set_data({"report": {"topic": "reward", "ref": tx}})
+    await state.set_state(Report.description)
+    await message.answer(f"Начисление +{item.amount} PSH. Квитанция добавлена. " + REPORT_PROMPT,
+                         reply_markup=REPORT_MENU)
+
+
 async def start(message: Message, state: FSMContext, backend: Backend) -> None:
     current_state = await state.get_state()
     if current_state == Report.description.state:
@@ -197,7 +250,7 @@ async def start(message: Message, state: FSMContext, backend: Backend) -> None:
                 await message.answer(UNAVAILABLE, reply_markup=MENU)
                 return
             if balance is not None:
-                await message.answer(welcome(balance.amount), reply_markup=MENU)
+                await message.answer(welcome(balance.amount) + "\nУведомления — /notify_on или /notify_off.", reply_markup=MENU)
                 return
             text = (
                 "Привет! Я Пшик-бот 🌿\n\n"

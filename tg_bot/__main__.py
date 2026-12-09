@@ -11,6 +11,7 @@ from aiogram.methods import SendMessage
 from aiogram.utils.token import TokenValidationError
 from yarl import URL
 
+from .alerts import RewardWatcher, watch_rewards
 from .backend import Backend, HttpBackend, StubBackend
 from .handlers import create_dispatcher
 
@@ -154,19 +155,23 @@ async def poll(bot: Bot, settings: Settings) -> None:
             session, settings.server_url, has_demo_cases=settings.has_demo_cases, is_pshik=settings.is_pshik,
             login_url=settings.login_origin + "/telegram/login" if settings.login_origin else None,
         )
-        if settings.login_origin:
-            try:
-                from .login import login_server
-            except ImportError:
-                raise StartupError("Установите зависимости из tg_bot/requirements-login.txt.") from None
-            async with login_server(bot, backend, settings):
-                await run_dispatcher(bot, backend)
-        else:
+        if not settings.is_pshik:
             await run_dispatcher(bot, backend)
+            return
+        async with watch_rewards(bot, backend) as watcher:
+            if settings.login_origin:
+                try:
+                    from .login import login_server
+                except ImportError:
+                    raise StartupError("Установите зависимости из tg_bot/requirements-login.txt.") from None
+                async with login_server(bot, backend, settings, watcher):
+                    await run_dispatcher(bot, backend, watcher)
+            else:
+                await run_dispatcher(bot, backend, watcher)
 
 
-async def run_dispatcher(bot: Bot, backend: Backend) -> None:
-    dispatcher = create_dispatcher(backend)
+async def run_dispatcher(bot: Bot, backend: Backend, watcher: RewardWatcher | None = None) -> None:
+    dispatcher = create_dispatcher(backend, watcher)
     await dispatcher.start_polling(
         bot, allowed_updates=dispatcher.resolve_used_update_types(), close_bot_session=False, tasks_concurrency_limit=64,
     )

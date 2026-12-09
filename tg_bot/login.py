@@ -91,7 +91,7 @@ def create_login_app(origin: str, provider, link, welcome, username: str):
             '<p>Откройте эту страницу в браузере, где вы вошли в свой кошелёк. '
             'Подтвердите аккаунт у Telegram. Код в чат отправлять не нужно.</p>'
             '<form method="post" action="/telegram/start"><label><input type="checkbox" '
-            'name="notify" value="yes" checked> Разрешить боту написать мне</label>'
+            'name="notify" value="yes"> Получать приветствие и уведомления о начислениях до перезапуска бота</label>'
             '<button>Подключить Telegram</button></form>'
         ))
 
@@ -181,7 +181,7 @@ async def link_alpha(http, backend, api_url, origin, session_id, user_id):
 
 
 @asynccontextmanager
-async def login_server(bot, backend, settings):
+async def login_server(bot, backend, settings, watcher):
     origin = settings.login_origin
     me = await bot.get_me()
     async with ClientSession(timeout=ClientTimeout(total=10), cookie_jar=DummyCookieJar()) as http:
@@ -191,7 +191,13 @@ async def login_server(bot, backend, settings):
             await link_alpha(http, backend, settings.server_url, origin, session_id, user_id)
 
         async def welcome(user_id):
-            return await greet_linked(bot, backend, user_id)
+            delivered = await greet_linked(bot, backend, user_id)
+            if delivered:
+                try:
+                    await watcher.enable(user_id)
+                except BackendError:
+                    logger.warning("Не удалось включить уведомления. Доступна команда /notify_on.")
+            return delivered
 
         runner = web.AppRunner(create_login_app(origin, provider, link, welcome, me.username), access_log=None)
         await runner.setup()

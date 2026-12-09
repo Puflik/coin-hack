@@ -9,6 +9,8 @@
 [Telegram Login](docs/telegram-login.md) запускайте на хосте вместе с локальным HTTPS-прокси. В контейнере порт входа доступен только на его внутреннем loopback.
 Для интеграционной проверки укажите `PSHIK_DIR` с установленными зависимостями отдельного узла альфы и выполните `python tests/check_telegram_login.py`.
 
+[Настройка входа и ограничения уведомлений](docs/telegram-login-setup.md).
+
 ## Запуск
 
 В виртуальном окружении Python 3.12 установите зависимости командой `python -m pip install -r requirements.txt`.
