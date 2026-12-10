@@ -1,9 +1,0 @@
-node_modules/
-build/
-release/
-key
-.env*
-inventory.json
-roles.json
-deployment*.json
-

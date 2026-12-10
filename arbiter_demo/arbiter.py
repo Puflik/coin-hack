@@ -10,8 +10,8 @@ from uuid import uuid4
 from aiohttp import ClientError, ClientSession
 from pydantic import BaseModel, ConfigDict
 
-from tg_bot.backend import ArbiterContext, ArbiterReply, DemoReview, ModelExplanation, Transaction
-from tg_bot.help_text import BOT_GUIDE
+from .contracts import ArbiterContext, ArbiterReply, DemoReview, ModelExplanation, Transaction
+from .contracts import BOT_GUIDE
 
 logger = logging.getLogger(__name__)
 

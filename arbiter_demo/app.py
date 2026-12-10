@@ -11,7 +11,7 @@ from uuid import uuid4
 from aiohttp import web
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
-from tg_bot.backend import (
+from .contracts import (
     HISTORY_LIMIT, REPORTS_LIMIT, REPORT_TEXT_LIMIT, ArbiterContext, ArbiterQuestion,
     Balance, DemoCase, DemoReview, History, ReportList, ReportReceipt, ReportSummary, Transaction,
 )
