@@ -2,7 +2,7 @@
 // Чистый маршрутизатор: аутентификация, валидация входа, сериализация ответа.
 // Бизнес-логику (апелляции, арбитраж, линковка) берёт из integration.mjs.
 import { randomUUID } from 'node:crypto';
-import { summary } from './integration.mjs';
+import { replyRevision, summary } from './integration.mjs';
 
 const descriptions = {
   grant: 'Начисление из казны',
@@ -31,10 +31,16 @@ const historyItem = (item) => ({
 });
 
 export function createApi({ store, net, core }) {
-  const { cases, get, evidence } = core;
+  const { cases } = core;
 
   return async function handle(req, url, body = {}) {
     const route = url.pathname.slice('/api/v1/'.length);
+    const tool = /^agents\/(issuer|auditor|arbiter)\/tools\/([a-z_]+)$/.exec(route);
+    if (tool) {
+      core.authenticate(req, tool[1]);
+      if (req.method !== 'POST') fail(405, 'method_not_allowed');
+      return [200, core.invokeTool(tool[1], tool[2], body)];
+    }
     const arbiter = route.startsWith('arbiter/');
     core.authenticate(req, arbiter);
     const ok = (data) => [200, data];
@@ -42,14 +48,14 @@ export function createApi({ store, net, core }) {
     // ---- Арбитр: очередь подтверждённых табелей и рекомендации ----
     if (arbiter) {
       if (route === 'arbiter/cases' && req.method === 'GET')
-        return ok({ items: cases().filter((c) => c.evidence && c.status === 'in_review').map(evidence) });
+        return ok(core.invokeTool('arbiter', 'list_cases', {}));
       const m = /^arbiter\/cases\/([\w.-]+)(\/recommendation)?$/.exec(route);
       if (!m) fail(404, 'not_found');
-      const c = get(m[1]);
-      if (!c.evidence) fail(409, 'attendance_required');
-      if (!m[2] && req.method === 'GET') return ok(evidence(c));
+      const report_id = m[1];
+      if (!m[2] && req.method === 'GET') return ok(core.invokeTool('arbiter','get_evidence',{ report_id }));
       if (!m[2] || req.method !== 'POST') fail(405, 'method_not_allowed');
-      return ok(core.recordRecommendation(c, body));
+      const { revision, outcome, explanation } = body;
+      return ok(core.invokeTool('arbiter','submit_recommendation',{ report_id, revision, outcome, explanation }));
     }
 
     // ---- Бот/кошелёк ----
@@ -66,8 +72,17 @@ export function createApi({ store, net, core }) {
     };
 
     if (req.method === 'GET') {
-      if (route === 'reports')
-        return ok({ items: cases().filter((c) => c.address === owner).slice(0, limit(3)).map(summary) });
+      if (route === 'reports/programs') return ok({items:core.reportPrograms()});
+      if (route === 'reports') {
+        const code = url.searchParams.get('reply_code');
+        if (code !== null && !/^[0-9a-f]{8}$/i.test(code)) fail(422, 'invalid_reply_code');
+        const mine = cases().filter(c => c.address === owner && c.source !== 'organizer');
+        if (code === null) return ok({ items: mine.slice(0, limit(3)).map(summary) });
+        // A short code selects a candidate only. Do not truncate before checking
+        // uniqueness. The write still needs the full, current revision and owner.
+        const matches = mine.filter(c => replyRevision(c)?.startsWith(code.toLowerCase()));
+        return ok({ items: matches.length === 1 ? matches.map(summary) : [] });
+      }
       if (route === 'wallet/balance' || route === 'wallet/history') {
         const snap = await net.snapshot(owner);
         if (route.endsWith('balance')) return ok({ amount: snap.me.balance });
@@ -79,16 +94,18 @@ export function createApi({ store, net, core }) {
       }
     }
 
+    if (post && route === 'reports/reply') return ok(await core.replyToCase(owner, body));
     if (post && route === 'reports') {
       if (body.demo_case !== undefined) fail(422, 'invalid_report');
       const key = req.headers['idempotency-key'] || randomUUID();
-      const { c, created } = core.postReport(
+      const { c, created } = await core.submitReport(
         owner,
         body.text,
         key,
         'telegram',
         body.topic ?? 'other',
         typeof body.ref === 'string' ? body.ref.trim() : body.ref ?? '',
+        body.program,
       );
       return [created ? 201 : 200, { report_id: c.id, status: 'accepted' }];
     }
