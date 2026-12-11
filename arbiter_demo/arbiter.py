@@ -1,6 +1,7 @@
 import json
 import logging
 import math
+import os
 import time
 from asyncio import Lock, TimeoutError, sleep, wait_for
 from dataclasses import dataclass
@@ -155,13 +156,18 @@ class Dispute:
     minutes: tuple[int, ...]
     hourly_rate: int | None
     paid: bool
+    seconds: int | None = None
 
     def amount(self) -> int:
         if self.hourly_rate is None or self.hourly_rate <= 0 or any(minutes < 0 for minutes in self.minutes):
             return 0
+        if self.seconds is not None:
+            return self.seconds * self.hourly_rate // 3600 if self.seconds >= 1800 else 0
         return sum(self.minutes) * self.hourly_rate // 60
 
     def review_reason(self) -> str:
+        if self.seconds is not None and self.seconds < 1800:
+            return "Для выплаты нужно минимум 30 минут за программу."
         missing = []
         if not self.minutes or sum(self.minutes) <= 0 or any(minutes < 0 for minutes in self.minutes):
             missing.append("подтверждённые минуты участия")
@@ -222,6 +228,12 @@ class ModelArbiter:
         self._session = session
         self._model = model
         self._queue = queue if queue is not None else ModelQueue()
+
+    async def predict(self, instruction: str, data: dict, schema: type[BaseModel]) -> str:
+        return json_content(await self._complete([
+            {"role": "system", "content": instruction},
+            {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
+        ], max_tokens=160, schema=schema))
 
     async def _authorize(self) -> str | None:
         raise NotImplementedError
@@ -303,9 +315,16 @@ class ModelArbiter:
             "rule": {"coins_per_hour": dispute.hourly_rate},
             "ledger": {"payout_exists": dispute.paid},
         }
+        prompt = PROMPT
+        if dispute.seconds is not None:
+            facts["attendance"]["seconds"] = dispute.seconds
+            facts["rule"]["eligible"] = dispute.amount() > 0
+            prompt += (" Сервер уже проверил минимальное время и округление по секундам."
+                       " При отсутствии выплаты используй rule.eligible без пересчёта."
+                       " Если false, требуется needs_review.")
         try:
             content = await self._complete([
-                {"role": "system", "content": PROMPT},
+                {"role": "system", "content": prompt},
                 {"role": "user", "content": json.dumps(facts)},
             ], max_tokens=300, schema=Decision)
             decision = Decision.model_validate_json(json_content(content))
@@ -450,9 +469,12 @@ class LocalArbiter(ModelArbiter):
         return self._api_key or None
 
     def _output_options(self, schema: type[BaseModel] | None) -> dict:
+        options = {}
+        if os.getenv("LOCAL_LLM_DISABLE_THINKING") == "1":
+            options["chat_template_kwargs"] = {"enable_thinking": False}
         if schema is None:
-            return {}
-        return {"response_format": {"type": "json_schema", "json_schema": {
+            return options
+        return {**options, "response_format": {"type": "json_schema", "json_schema": {
             "name": schema.__name__, "schema": schema.model_json_schema(),
         }}}
 
