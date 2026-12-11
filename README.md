@@ -4,6 +4,9 @@
 По умолчанию `HACK_COIN_ARBITER=stub`. Для GigaChat задайте режим `gigachat` и `GIGACHAT_CREDENTIALS`.
 Сервис слушает `127.0.0.1:8080`. Учебные кошельки и решения хранятся в памяти процесса.
 
+Для внутренних методов `/internal/pshik/` задайте отдельный `PSH_ARBITER_TOKEN` длиной от 32 символов.
+В режиме `local` укажите `LOCAL_LLM_URL` с путём `/v1` и `LOCAL_LLM_MODEL`. Для режима `cloudru` укажите `CLOUDRU_API_KEY`.
+
 ## Запуск
 
 В виртуальном окружении Python 3.12 установите зависимости командой `python -m pip install -r requirements.txt`.
