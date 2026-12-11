@@ -71,16 +71,16 @@ def run():
         marker.write_bytes(reqs)
     subprocess.run([node, "scripts/build.mjs"], cwd=SITE, check=True)
     def scoped(*allowed):
-        hidden = {"PSH_ARBITER_TOKEN", "HACK_COIN_API_TOKEN", "HACK_COIN_DEMO_ADMIN_TOKEN", "TELEGRAM_BOT_TOKEN", "GIGACHAT_CREDENTIALS", "LOCAL_LLM_API_KEY", "CLOUDRU_API_KEY"}
+        hidden = {"PSH_ISSUER_TOKEN","PSH_AUDITOR_TOKEN","PSH_ARBITER_MCP_TOKEN","PSH_MCP_TOKEN","PSH_ARBITER_TOKEN", "HACK_COIN_API_TOKEN", "HACK_COIN_DEMO_ADMIN_TOKEN", "TELEGRAM_BOT_TOKEN", "GIGACHAT_CREDENTIALS", "LOCAL_LLM_API_KEY","LOCAL_LLM_FALLBACK_API_KEY", "CLOUDRU_API_KEY"}
         return {k:v for k,v in env.items() if k not in hidden or k in allowed}
     jobs = []
     def stop(*_):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)
     try:
-        jobs.append(subprocess.Popen([node, "scripts/local.mjs"], cwd=SITE, env=scoped("HACK_COIN_API_TOKEN","PSH_ARBITER_TOKEN")))
+        jobs.append(subprocess.Popen([node, "scripts/local.mjs"], cwd=SITE, env=scoped("HACK_COIN_API_TOKEN","PSH_ARBITER_TOKEN","PSH_ISSUER_TOKEN","PSH_AUDITOR_TOKEN","PSH_ARBITER_MCP_TOKEN")))
         jobs.append(subprocess.Popen([str(py), "-m", "arbiter_demo"], cwd=ROOT,
-                                     env=scoped("PSH_ARBITER_TOKEN", "HACK_COIN_API_TOKEN", "HACK_COIN_DEMO_ADMIN_TOKEN", "GIGACHAT_CREDENTIALS", "LOCAL_LLM_API_KEY", "CLOUDRU_API_KEY")))
+                                     env=scoped("PSH_ARBITER_TOKEN", "HACK_COIN_API_TOKEN", "HACK_COIN_DEMO_ADMIN_TOKEN", "GIGACHAT_CREDENTIALS", "LOCAL_LLM_API_KEY","LOCAL_LLM_FALLBACK_API_KEY", "CLOUDRU_API_KEY")))
         if args.telegram:
             bot = scoped("HACK_COIN_API_TOKEN","TELEGRAM_BOT_TOKEN")
             bot.update(HACK_COIN_BACKEND="pshik", HACK_COIN_DEMO_CASES="0", HACK_COIN_API_TIMEOUT="40")

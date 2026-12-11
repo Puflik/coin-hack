@@ -10,6 +10,17 @@ services:
       PSH_ARBITER_TOKEN: ${PSH_ARBITER_TOKEN:?Set PSH_ARBITER_TOKEN}
       # push-мост: Пшик отправляет факты спора арбитру
       PSH_ARBITER_URL: http://arbiter:8080
+      PSH_ISSUER_TOKEN: ${PSH_ISSUER_TOKEN:-}
+      PSH_AUDITOR_TOKEN: ${PSH_AUDITOR_TOKEN:-}
+      PSH_ARBITER_MCP_TOKEN: ${PSH_ARBITER_MCP_TOKEN:-}
+      PSH_EXTERNAL_ARBITER: ${PSH_EXTERNAL_ARBITER:-0}
+      PSH_EXTERNAL_AUDITOR: ${PSH_EXTERNAL_AUDITOR:-0}
+      PSH_EXTERNAL_ISSUER: ${PSH_EXTERNAL_ISSUER:-0}
+      PSH_ARBITER_AUTO_MAX_PSH: ${PSH_ARBITER_AUTO_MAX_PSH:-0}
+      PSH_AGENT_WORKERS: ${PSH_AGENT_WORKERS:-2}
+      PSH_AGENT_QUEUE_SIZE: ${PSH_AGENT_QUEUE_SIZE:-64}
+      PSH_AGENT_TEXT: ${PSH_AGENT_TEXT:-0}
+      PSH_AUDIT_GRACE_HOURS: ${PSH_AUDIT_GRACE_HOURS:-24}
       PSH_PUBLIC_ORIGIN: http://127.0.0.1:${PSHIK_HOST_PORT:-4184}
     volumes:
       - pshik_data:/var/lib/pshik
@@ -36,12 +47,22 @@ services:
       GIGACHAT_CA_PEM: ${GIGACHAT_CA_PEM:-}
       CLOUDRU_API_KEY: ${CLOUDRU_API_KEY:-}
       CLOUDRU_MODEL: ${CLOUDRU_MODEL:-ai-sage/GigaChat3-10B-A1.8B}
+      CLOUDRU_CONCURRENCY: ${CLOUDRU_CONCURRENCY:-1}
+      CLOUDRU_QUEUE_SIZE: ${CLOUDRU_QUEUE_SIZE:-16}
+      CLOUDRU_REQUESTS_PER_MINUTE: ${CLOUDRU_REQUESTS_PER_MINUTE:-0}
+      LOCAL_LLM_REQUESTS_PER_MINUTE: ${LOCAL_LLM_REQUESTS_PER_MINUTE:-0}
       LOCAL_LLM_URL: ${LOCAL_LLM_URL:-}
       LOCAL_LLM_API_KEY: ${LOCAL_LLM_API_KEY:-}
       LOCAL_LLM_MODEL: ${LOCAL_LLM_MODEL:-Qwen/Qwen3-4B-Instruct-2507}
+      LOCAL_LLM_CONCURRENCY: ${LOCAL_LLM_CONCURRENCY:-1}
+      LOCAL_LLM_QUEUE_SIZE: ${LOCAL_LLM_QUEUE_SIZE:-16}
+      LOCAL_LLM_FALLBACK_URL: ${LOCAL_LLM_FALLBACK_URL:-}
+      LOCAL_LLM_FALLBACK_MODEL: ${LOCAL_LLM_FALLBACK_MODEL:-}
+      LOCAL_LLM_FALLBACK_API_KEY: ${LOCAL_LLM_FALLBACK_API_KEY:-}
+      LOCAL_LLM_DISABLE_THINKING: ${LOCAL_LLM_DISABLE_THINKING:-0}
       GIGACHAT_CONCURRENCY: ${GIGACHAT_CONCURRENCY:-1}
       GIGACHAT_QUEUE_SIZE: ${GIGACHAT_QUEUE_SIZE:-16}
-      GIGACHAT_REQUESTS_PER_MINUTE: ${GIGACHAT_REQUESTS_PER_MINUTE:-0}
+      GIGACHAT_REQUESTS_PER_MINUTE: ${GIGACHAT_REQUESTS_PER_MINUTE:-2}
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/health', timeout=2).close()"]
       interval: 3s
@@ -65,7 +86,7 @@ services:
       pshik:
         condition: service_healthy
 
-  # MCP-сервер арбитра: агент-интерфейс к очереди дел (list/get/submit).
+  # Один stdio-процесс на роль.
   mcp:
     profiles: [mcp]
     build: ./pshik
@@ -73,7 +94,8 @@ services:
     command: ["node", "scripts/mcp.mjs"]
     environment:
       HACK_COIN_API_URL: http://pshik:4184
-      PSH_ARBITER_TOKEN: ${PSH_ARBITER_TOKEN:?Set PSH_ARBITER_TOKEN}
+      PSH_MCP_ROLE: ${PSH_MCP_ROLE:-arbiter}
+      PSH_MCP_TOKEN: ${PSH_MCP_TOKEN:-}
     depends_on:
       pshik:
         condition: service_healthy

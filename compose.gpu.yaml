@@ -1,0 +1,50 @@
+# Optional NVIDIA inference service. The model endpoint is internal to Compose.
+services:
+  inference:
+    image: ${VLLM_IMAGE:-vllm/vllm-openai:latest}
+    init: true
+    shm_size: 4gb
+    command:
+      - --model
+      - ${VLLM_MODEL:-Qwen/Qwen3-4B-Instruct-2507}
+      - --served-model-name
+      - pshik
+      - --max-model-len
+      - "${VLLM_MAX_MODEL_LEN:-8192}"
+      - --max-num-seqs
+      - "${VLLM_MAX_NUM_SEQS:-4}"
+      - --tensor-parallel-size
+      - "${VLLM_GPU_COUNT:-1}"
+      - --gpu-memory-utilization
+      - "${VLLM_MEMORY_FRACTION:-0.85}"
+    volumes:
+      - model_cache:/root/.cache/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: ${VLLM_GPU_COUNT:-1}
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health',timeout=3).close()"]
+      start_period: 20m
+      interval: 10s
+      retries: 6
+      timeout: 5s
+  arbiter:
+    depends_on:
+      inference:
+        condition: service_healthy
+    environment:
+      HACK_COIN_ARBITER: local
+      LOCAL_LLM_URL: http://inference:8000/v1
+      LOCAL_LLM_MODEL: pshik
+      LOCAL_LLM_API_KEY: ""
+      LOCAL_LLM_CONCURRENCY: ${VLLM_MAX_NUM_SEQS:-4}
+  pshik:
+    environment:
+      PSH_AGENT_WORKERS: ${VLLM_MAX_NUM_SEQS:-4}
+
+volumes:
+  model_cache:
