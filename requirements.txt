@@ -1,3 +1,2 @@
-aiohttp>=3.9,<3.14
-pydantic>=2.4.1,<2.13
-yarl>=1.12,<2
+-r requirements-ai.txt
+-r requirements-telegram.txt

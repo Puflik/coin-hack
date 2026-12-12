@@ -1,8 +1,39 @@
 services:
   arbiter_demo:
-    build: .
-    env_file: .env
+    build:
+      context: .
+      target: arbiter_demo
     environment:
+      HACK_COIN_ARBITER: "${HACK_COIN_ARBITER:-stub}"
+      HACK_COIN_API_TOKEN: "${HACK_COIN_API_TOKEN:-}"
+      HACK_COIN_DEMO_ADMIN_TOKEN: "${HACK_COIN_DEMO_ADMIN_TOKEN:-}"
+      GIGACHAT_CREDENTIALS: "${GIGACHAT_CREDENTIALS:-}"
+      PSH_ARBITER_TOKEN: "${PSH_ARBITER_TOKEN:-}"
+      CLOUDRU_API_KEY: "${CLOUDRU_API_KEY:-}"
+      LOCAL_LLM_URL: "${LOCAL_LLM_URL:-}"
+      LOCAL_LLM_API_KEY: "${LOCAL_LLM_API_KEY:-}"
+      LOCAL_LLM_MODEL: "${LOCAL_LLM_MODEL:-Qwen/Qwen3-4B-Instruct-2507}"
+      GIGACHAT_CONCURRENCY: "${GIGACHAT_CONCURRENCY:-1}"
+      GIGACHAT_QUEUE_SIZE: "${GIGACHAT_QUEUE_SIZE:-16}"
+      GIGACHAT_REQUESTS_PER_MINUTE: "${GIGACHAT_REQUESTS_PER_MINUTE:-0}"
+      LOCAL_LLM_CONCURRENCY: "${LOCAL_LLM_CONCURRENCY:-1}"
+      LOCAL_LLM_QUEUE_SIZE: "${LOCAL_LLM_QUEUE_SIZE:-16}"
+      LOCAL_LLM_REQUESTS_PER_MINUTE: "${LOCAL_LLM_REQUESTS_PER_MINUTE:-0}"
+      LOCAL_LLM_FALLBACK_URL: "${LOCAL_LLM_FALLBACK_URL:-}"
+      LOCAL_LLM_FALLBACK_API_KEY: "${LOCAL_LLM_FALLBACK_API_KEY:-}"
+      LOCAL_LLM_FALLBACK_MODEL: "${LOCAL_LLM_FALLBACK_MODEL:-}"
       HACK_COIN_DEMO_HOST: 0.0.0.0
     ports:
       - "127.0.0.1:8080:8080"
+  tg_bot:
+    build:
+      context: .
+      target: tg_bot
+    environment:
+      TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
+      HACK_COIN_API_TOKEN: "${HACK_COIN_API_TOKEN:-}"
+      HACK_COIN_BACKEND: http
+      HACK_COIN_API_URL: http://arbiter_demo:8080
+      HACK_COIN_DEMO_CASES: "1"
+    depends_on:
+      - arbiter_demo

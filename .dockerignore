@@ -1,7 +1,7 @@
 *
-!requirements.txt
+!requirements*.txt
+!tg_bot/*.py
+!tg_bot/requirements-login.txt
 !arbiter_demo/*.py
 !arbiter_demo/*.pem
 !tests/*.py
-**/__pycache__/
-**/*.pyc
