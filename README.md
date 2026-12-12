@@ -1,5 +1,7 @@
 # Пшик · alpha-0.1
 
+[Три агента, настройки и сквозной тест](docs/agents.md)
+
 Учебная студенческая экономика PSH на локальной EVM-сети (chainId 734903). В альфе сайт и Telegram используют общие кошельки и обращения. Сайт хранит данные пилота в JSON-KV и журнале локальной сети. Арбитр объясняет операции и проверяет споры о начислениях. Выплату подтверждает оператор, сумму рассчитывает сервер.
 
 ## Запуск в Docker
@@ -53,17 +55,20 @@ python3 run_pshik.py admin ЛОГИН
 | `GET /api/v1/arbiter/cases/{id}` | Факты и ревизия дела |
 | `POST /api/v1/arbiter/cases/{id}/recommendation` | Сохранить рекомендацию |
 
-Служебные вызовы используют `Authorization: Bearer …`. Токен бота обслуживает кошелёк, обращения и диалог. Токен арбитра обслуживает очередь, рекомендации и внутренние вызовы Пшика к арбитру. Подробности в [контракте Telegram](docs/telegram-api.md).
+Служебные вызовы используют `Authorization: Bearer …`. Токен бота обслуживает кошелёк, обращения и диалог. При статусе `waiting_member` можно ответить в разделе «Мои обращения» на сайте или командой `/reply КОД ТЕКСТ` в Telegram. Подробности в [контракте Telegram](docs/telegram-api.md).
 
-## MCP (агент-интерфейс арбитра)
+## MCP для трёх ролей
+
+Для внешнего клиента запустите отдельный stdio-процесс на каждую роль. Выберите `issuer`, `auditor` или `arbiter` и передайте адаптеру только соответствующий секрет. Пример для эмитента с уже заданным секретом в окружении терминала.
 
 ```bash
 export HACK_COIN_API_URL=http://127.0.0.1:4184
-export PSH_ARBITER_TOKEN=...
-node pshik/scripts/mcp.mjs          # локальный stdio-сервер
+export PSH_MCP_ROLE=issuer
+export PSH_MCP_TOKEN="${PSH_ISSUER_TOKEN:?Задайте ключ эмитента}"
+node pshik/scripts/mcp.mjs
 ```
 
-В Docker запустите `docker compose --profile mcp run --rm -T mcp`. Инструменты доступны в порядке `list_cases` → `get_evidence` → `submit_recommendation`.
+В Docker задайте `PSH_MCP_ROLE` и `PSH_MCP_TOKEN` для выбранного клиента и выполните `docker compose --profile mcp run --rm -T mcp`. Чтобы направить задания внешнему клиенту, включите соответствующую переменную `PSH_EXTERNAL_*` на сервере. [Настройка ролей и очередей](docs/agents.md) · [Схема и список инструментов](docs/ARCHITECTURE.md#mcp-в-серверной-альфе)
 
 ## Документация
 
