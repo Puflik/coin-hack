@@ -3,7 +3,7 @@ import logging
 import math
 import os
 import time
-from asyncio import Lock, TimeoutError, sleep, wait_for
+from asyncio import CancelledError, Lock, TimeoutError, sleep, wait_for
 from dataclasses import dataclass
 from typing import Literal, Protocol
 from uuid import uuid4
@@ -228,6 +228,14 @@ class ModelArbiter:
         self._session = session
         self._model = model
         self._queue = queue if queue is not None else ModelQueue()
+        self._completed = self._busy = self._failed = self._failovers = self._cancelled = 0
+        self._elapsed = 0.0
+
+    def metrics(self) -> dict[str, int]:
+        finished = self._completed + self._failed + self._busy + self._cancelled
+        return {**self._queue.status(), "completed": self._completed, "busy": self._busy,
+                "failed": self._failed, "failovers": self._failovers, "cancelled": self._cancelled,
+                "mean_ms": round(self._elapsed * 1000 / finished) if finished else 0}
 
     async def predict(self, instruction: str, data: dict, schema: type[BaseModel]) -> str:
         return json_content(await self._complete([
@@ -282,9 +290,25 @@ class ModelArbiter:
     async def _complete(
         self, messages: list[dict[str, str]], *, max_tokens: int, wait: bool = True, schema: type[BaseModel] | None = None,
     ) -> str:
-        return await wait_for(
-            self._complete_with_retry(messages, max_tokens=max_tokens, wait=wait, schema=schema), timeout=14,
-        )
+        start = time.monotonic()
+        try:
+            result = await wait_for(
+                self._complete_with_retry(messages, max_tokens=max_tokens, wait=wait, schema=schema), timeout=14,
+            )
+        except CancelledError:
+            self._cancelled += 1
+            raise
+        except ModelBusy:
+            self._busy += 1
+            raise
+        except Exception:
+            self._failed += 1
+            raise
+        else:
+            self._completed += 1
+            return result
+        finally:
+            self._elapsed += time.monotonic() - start
 
     async def _complete_with_retry(
         self, messages: list[dict[str, str]], *, max_tokens: int, wait: bool, schema: type[BaseModel] | None,
@@ -464,6 +488,21 @@ class LocalArbiter(ModelArbiter):
         super().__init__(session, model, queue=queue)
         self.completions_url = str(url / "chat" / "completions")
         self._api_key = api_key
+        self.fallback: LocalArbiter | None = None
+
+    async def _request_completion(self, messages, *, max_tokens, schema):
+        # Both endpoints share the same admission slot, deadline and response schema.
+        try:
+            return await super()._request_completion(messages, max_tokens=max_tokens, schema=schema)
+        except ClientSSLError:
+            raise
+        except (ClientConnectionError, TimeoutError, ModelHTTPError) as error:
+            if self.fallback is None or (isinstance(error, ModelHTTPError) and
+                                         (not error.retryable or error.status == 429)):
+                raise
+            self._failovers += 1
+            logger.warning("Основной сервер модели недоступен. Используется резервный.")
+            return await self.fallback._request_completion(messages, max_tokens=max_tokens, schema=schema)
 
     async def _authorize(self) -> str | None:
         return self._api_key or None

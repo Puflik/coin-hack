@@ -13,6 +13,10 @@
 Проверка с локальной моделью и синтетическими данными — `python tests/check_local_agents.py --url http://127.0.0.1:8081/v1 --model local`.
 Вспомогательные модули для внешнего Node.js-процесса лежат в `arbiter_demo/js/`. Их тесты запускаются из корня ветки командой `node --test tests/js/*.test.mjs` (Node.js 22).
 
+Параллелизм, длина очереди и лимит запросов в минуту задаются отдельно для `LOCAL_LLM`, `GIGACHAT` и `CLOUDRU` по образцу из `.env.example`.
+Для резервного локального провайдера задайте `LOCAL_LLM_FALLBACK_URL` и модель.
+Параметры замера производительности — `python tests/measure_agents.py --help`.
+
 ## Запуск
 
 В виртуальном окружении Python 3.12 установите зависимости командой `python -m pip install -r requirements.txt`.

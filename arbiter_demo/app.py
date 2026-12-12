@@ -309,6 +309,13 @@ def create_app(arbiter: Arbiter, *, api_token: str, admin_token: str, pshik_toke
         web.post("/api/v1/demo/reports/{report_id}/approve", demo.approve),
     ])
     if pshik_token:
+        async def pshik_metrics(request: web.Request) -> web.Response:
+            if not authorized(request, pshik_token):
+                return error(401, "unauthorized")
+            metrics = arbiter.metrics() if isinstance(arbiter, ModelArbiter) else None
+            return web.json_response({"source": arbiter.source, "queue": metrics},
+                                     headers={"Cache-Control": "no-store"})
+
         async def pshik_review(request: web.Request) -> web.Response:
             if not authorized(request, pshik_token):
                 return error(401, "unauthorized")
@@ -355,6 +362,7 @@ def create_app(arbiter: Arbiter, *, api_token: str, admin_token: str, pshik_toke
 
         app.add_routes([
             web.post("/internal/pshik/{role:triage|issuer|auditor}", agent_task),
+            web.post("/internal/pshik/metrics", pshik_metrics),
             web.post("/internal/pshik/review", pshik_review),
             web.post("/internal/pshik/chat", pshik_chat),
         ])
