@@ -42,6 +42,7 @@ async def check():
             assert os.environ["PSH_TEST_TX"] in await send("История")
             reports = await send("Мои обращения")
             assert "Начислено 21 PSH" in reports and "Заказ и выдача" in reports
+            assert "3 ч 30 мин по ставке 6 PSH/ч" in reports
             await send("Помощь")
             if os.environ.get("PSH_TEST_EXPECT_CHAT"):
                 answer = await send("Какой у меня баланс?")
@@ -54,6 +55,29 @@ async def check():
             assert any(r.topic == "order" and r.ref == "77" and r.text == "Уточните статус выдачи заказа."
                        for r in reports.items)
             print("Telegram получил баланс и историю Пшика и зарегистрировал обращение с темой и номером заказа.")
+            if os.environ.get("PSH_TEST_EXPECT_CHAT"):
+                await send("Помощь")
+                await send("Подать обращение")
+                assert "Выберите мероприятие" in await send("Начисление за событие")
+                button = transport.sent[-1].reply_markup.keyboard[0][0].text
+                assert "Школа прототипирования" in button
+                await send(button)
+                assert "Обращение принято" in await send("Не пришли монеты за участие")
+                reports = await backend.get_reports(telegram_user_id=101)
+                matched = next(r for r in reports.items if r.text == "Не пришли монеты за участие")
+                assert matched.status == "already_paid" and matched.amount == 21 and matched.tx and matched.revision
+                # The original code must still work when the ticket leaves the latest three.
+                await asyncio.sleep(1.05)
+                for i in range(3):
+                    await backend.create_report(telegram_user_id=101, chat_id=101, text="Проверка истории",
+                                                request_id=f"history-{i}", topic="other")
+                latest = await backend.get_reports(telegram_user_id=101)
+                assert all(r.report_id != matched.report_id for r in latest.items)
+                assert "Организатор" in await send(f"/reply {matched.revision[:8]} Оспариваю время")
+                updated = await backend.get_reports(telegram_user_id=101, reply_code=matched.revision[:8])
+                assert not updated.items
+                assert "Код недоступен" in await send(f"/reply {matched.revision[:8]} Повтор")
+                print("Участник выбрал мероприятие без хеша, получил квитанцию на 21 PSH и оспорил время.")
         finally:
             await dispatcher.emit_shutdown()
             await bot.session.close()
