@@ -1,0 +1,203 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { Type } from '@sinclair/typebox';
+import { Value } from '@sinclair/typebox/value';
+import { ethers } from 'ethers';
+import Fastify from 'fastify';
+import { createApi } from '../scripts/api.mjs';
+
+const JsonObject = Type.Record(Type.String(), Type.Unknown());
+const Address = Type.String({ pattern: '^0x[0-9a-fA-F]{40}$' });
+const Hash = Type.String({ pattern: '^[a-f0-9]{64}$' });
+const Integer = Type.Integer();
+const Text = Type.String();
+const Args = Type.Array(Type.Unknown());
+const BrowserCall = Type.Object({ method: Type.String({ minLength: 1 }), args: Args });
+const PrivateChat = { telegram_user_id: Type.Integer({ minimum: 1 }), chat_id: Type.Integer({ minimum: 1 }) };
+const TelegramQuery = Type.Object({ telegram_user_id: Type.Optional(Text), limit: Type.Optional(Text) });
+const CaseParams = Type.Object({ id: Type.String({ pattern: '^[\\w.-]+$' }) });
+
+const browserArgs = new Map([
+  ['challenge', Type.Tuple([Address])],
+  ['account', Type.Tuple([Type.Object({ login: Text, proof: Hash })])],
+  ['join', Type.Tuple([Type.Object({ address: Address, signature: Text, login: Type.Optional(Text), proof: Type.Optional(Hash),
+    keystore: Type.Optional(Text), name: Type.Optional(Text), group: Type.Optional(Text) })])],
+  ['nonce', Type.Tuple([Address])],
+  ['submit', Type.Tuple([Text])],
+  ['reportMessage', Type.Tuple([Address, Integer, Type.Array(Type.Tuple([Integer, Integer]))])],
+  ['report', Type.Tuple([Type.Object({ address: Address, program: Integer, message: Text, signature: Text,
+    intervals: Type.Array(Type.Tuple([Integer, Integer])) })])],
+  ['appeal', Type.Tuple([Type.Object({ address: Address, text: Text, requestId: Type.Optional(Text),
+    topic: Type.Optional(Text), ref: Type.Optional(Text), program: Type.Optional(Type.Union([Integer, Type.Null()])) })])],
+]);
+
+const types = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2',
+};
+const digest = (value) => createHash('sha256').update(value).digest('hex');
+const readCookie = (req) => /(?:^|; *)pshik_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
+const reject = (message) => { throw Error(message); };
+const publicCalls = new Set(['challenge', 'status', 'explorer', 'nonce', 'reportMessage']);
+const loginName = (value) => {
+  if (typeof value !== 'string' || !/^[a-z0-9_.-]{3,48}$/i.test(value)) reject('Логин должен содержать 3–48 латинских букв, цифр или знаков . _ -');
+  return value.toLowerCase();
+};
+
+export function buildHttp({ repo, net, core, root, origin, listenHost, port, logger = false }) {
+  const app = Fastify({ logger, exposeHeadRoutes: false, ajv: { customOptions: { coerceTypes: false, removeAdditional: false } } });
+  const api = createApi({ repo, net, core });
+  const cookieFlags = 'Path=/; HttpOnly; SameSite=Strict' + (origin.startsWith('https:') ? '; Secure' : '');
+  let queue = Promise.resolve();
+  const enqueue = (fn) => {
+    const job = queue.then(fn);
+    queue = job.catch(() => {});
+    return job;
+  };
+  const publicHostAllowed = (req) => listenHost === '0.0.0.0' || req.headers.host === '127.0.0.1:' + port;
+
+  async function grant(req, reply, address) {
+    const token = randomBytes(32).toString('hex');
+    await repo.transaction(async (data) => {
+      await data.deleteSession(readCookie(req));
+      await data.addSession(token, address);
+    });
+    reply.header('set-cookie', `pshik_session=${token}; ${cookieFlags}; Max-Age=86400`);
+  }
+
+  async function call(req, reply, method, args) {
+    const [p] = args;
+    const owner = await repo.sessionOwner(readCookie(req));
+    if (method === 'init') return net.status();
+    if (method === 'snapshot') return net.snapshot(owner && p && ethers.getAddress(p) === owner ? p : null);
+    if (method === 'logout') {
+      await repo.deleteSession(readCookie(req));
+      reply.header('set-cookie', `pshik_session=; ${cookieFlags}; Max-Age=0`);
+      return true;
+    }
+    if (method === 'account') {
+      const account = await repo.getAccount(loginName(p.login));
+      if (!account || !timingSafeEqual(Buffer.from(account.proof, 'hex'), Buffer.from(digest(p.proof), 'hex'))) reject('Неверный логин или пароль');
+      return { keystore: account.keystore };
+    }
+    if (method === 'join') {
+      const address = ethers.getAddress(p.address);
+      let login;
+      if (p.login) {
+        login = loginName(p.login);
+        if (await repo.getAccount(login) || await repo.accountForWallet(address)) reject('Логин или кошелёк уже зарегистрирован');
+        if (!p.proof || !p.keystore || !ethers.isKeystoreJson(p.keystore) || ethers.getAddress(JSON.parse(p.keystore).address) !== address) reject('Некорректная копия кошелька');
+      }
+      const existing = await repo.getProfile(address);
+      if (!existing && !login) reject('Для нового кошелька укажите логин при регистрации');
+      const result = await net.join({ ...p, name: existing?.name || p.name, group: existing?.group ?? p.group });
+      if (login) await repo.saveAccount(login, address, digest(p.proof), p.keystore);
+      await grant(req, reply, address);
+      return result;
+    }
+    if (method === 'operator' || method === 'operatorView') {
+      if (!owner || !await core.admin(owner)) reject('Требуется аккаунт администратора');
+      if (method === 'operator' && args[0] === 'settle') reject('Подтвердите табель и получите рекомендацию арбитра');
+      if (method === 'operatorView') return { ...(await net.operatorView()), cases: await core.adminCall(owner, 'list') };
+      return net[method](...args);
+    }
+    if (publicCalls.has(method)) return net[method](...args);
+    if (!owner) reject('Войдите в кошелёк');
+    if (method === 'telegramLink') reject('Создание новых привязок Telegram пока недоступно');
+    if (method === 'caseAdmin') return core.adminCall(owner, ...args);
+    if (method === 'submit') {
+      if (ethers.Transaction.from(p).from !== owner) reject('Подпись другого кошелька');
+      return net.broadcast(p);
+    }
+    if (method === 'appeals') return repo.listCases({ wallet: owner });
+    if (method === 'report' || method === 'appeal') {
+      if (ethers.getAddress(p.address) !== owner) reject('Нужен собственный кошелёк');
+      if (method === 'report') return net.report(p);
+      const result = await core.postReport(owner, p.text, p.requestId || randomBytes(16).toString('hex'), 'site', p.topic || 'other', p.ref || '', p.program);
+      return result.c;
+    }
+    reject('Метод недоступен');
+  }
+
+  async function browserHeaders(req, reply) {
+    reply.header('cache-control', 'no-store');
+    if (!publicHostAllowed(req) || req.headers.origin !== origin || req.headers['content-type'] !== 'application/json') reply.code(403).send();
+  }
+
+  app.post('/api', { bodyLimit: 100000, onRequest: browserHeaders, schema: { body: BrowserCall } }, async (req, reply) => {
+    const { method, args } = req.body;
+    const shape = browserArgs.get(method);
+    if (shape && !Value.Check(shape, args)) reject(method === 'account' ? 'Неверный логин или пароль' : 'Проверьте параметры запроса');
+    const result = await enqueue(() => call(req, reply, method, args));
+    return { result };
+  });
+
+  async function restHeaders(req, reply) {
+    reply.header('cache-control', 'no-store');
+    if (!publicHostAllowed(req) || req.headers.origin) {
+      reply.code(403).send({ code: 'forbidden' });
+      return;
+    }
+    if (req.method === 'POST' && req.headers['content-type']?.split(';')[0] !== 'application/json') reply.code(415).send({ code: 'invalid_report' });
+  }
+
+  async function rest(req, reply) {
+    const url = new URL(req.url, origin);
+    const chat = req.method === 'POST' && url.pathname === '/api/v1/demo/arbiter/chat';
+    const handle = () => api(req.raw, url, req.body ?? {});
+    const [status, value] = await (chat ? handle() : enqueue(handle));
+    return reply.code(status).send(value);
+  }
+
+  function addRest(method, suffix, schema = {}) {
+    app.route({ method, url: '/api/v1/' + suffix, bodyLimit: 16384, onRequest: restHeaders, schema, handler: rest });
+  }
+
+  addRest('GET', 'wallet/balance', { querystring: TelegramQuery });
+  addRest('GET', 'wallet/history', { querystring: TelegramQuery });
+  addRest('GET', 'reports', { querystring: TelegramQuery });
+  addRest('POST', 'reports', { body: Type.Object({ ...PrivateChat, text: Text, topic: Type.Optional(Text), ref: Type.Optional(Type.Union([Text, Type.Null()])) }) });
+  addRest('POST', 'links', { body: Type.Object({ ...PrivateChat, code: Text }) });
+  addRest('POST', 'demo/arbiter/chat', { body: Type.Object({ ...PrivateChat, question: Text,
+    context: Type.Optional(Type.Union([JsonObject, Type.Null()])) }) });
+  addRest('GET', 'arbiter/cases');
+  addRest('GET', 'arbiter/cases/:id', { params: CaseParams });
+  addRest('POST', 'arbiter/cases/:id/recommendation', { params: CaseParams, body: Type.Object({
+    revision: Text, source: Text, outcome: Text, explanation: Text, model_explanation: Type.Optional(Type.Union([Text, Type.Null()])),
+  }) });
+
+  app.setErrorHandler((error, req, reply) => {
+    const databaseError = 'query' in error && 'params' in error;
+    if (req.url.startsWith('/api/v1/')) {
+      let status = error.status || error.statusCode || 500;
+      if (error.validation || error.code === 'FST_ERR_CTP_INVALID_JSON_BODY' || error.code === 'FST_ERR_CTP_EMPTY_JSON_BODY' || error instanceof SyntaxError) status = 422;
+      if (error.retryAfter) reply.header('retry-after', error.retryAfter);
+      if (status === 500) req.log.error({ code: databaseError ? error.cause?.code : error.code }, 'REST request failed');
+      return reply.code(status).send({ code: status === 500 ? 'internal_error' : error.status ? error.code : 'invalid_report' });
+    }
+    if (databaseError) {
+      req.log.error({ code: error.cause?.code }, 'PostgreSQL request failed');
+      return reply.code(500).send({ error: 'Ошибка прикладного хранилища' });
+    }
+    const message = error.validation ? 'Проверьте параметры запроса' : error.message;
+    return reply.code(400).send({ error: message });
+  });
+
+  app.setNotFoundHandler(async (req, reply) => {
+    if (!publicHostAllowed(req)) return reply.code(403).send();
+    const url = new URL(req.url, origin);
+    if (url.pathname === '/api') return reply.code(403).send();
+    if (url.pathname.startsWith('/api/v1/')) {
+      if (req.headers.origin) return reply.code(403).send({ code: 'forbidden' });
+      return rest(req, reply);
+    }
+    const file = path.resolve(root, '.' + decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname));
+    const relative = path.relative(root, file);
+    if (req.method !== 'GET' || relative.startsWith('..') || path.isAbsolute(relative) || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return reply.code(404).send();
+    return reply.type(types[path.extname(file)] || 'application/octet-stream').send(fs.createReadStream(file));
+  });
+
+  return { app, enqueue, drain: () => queue };
+}

@@ -225,6 +225,7 @@
         await store.set('meta', meta);
       }
       if (meta.codeHash !== codeHash) throw Object.assign(new Error('Контракт обновился — нужна новая учебная сеть'), { code: 'upgrade' });
+      if (meta.contract && lower(meta.contract) !== lower(address)) throw new Error('Адрес контракта не совпадает с сохранённой сетью');
       const total = 1 + 3 + seed.programs.length + seed.items.length + seed.peers.length * 6;
       let done = 0;
       const step = { next: () => ({ done: ++done, total }) };
@@ -306,14 +307,15 @@
         `Одноразовый код: ${nonce}`,
         `Действует до: ${new Date(exp * 1000).toISOString()}`,
       ].join('\n');
-      challenges.set(lower(a), { message, exp });
+      if (store.setChallenge) await store.setChallenge(a, { message, exp });
+      else challenges.set(lower(a), { message, exp });
       return { message };
     }
 
     async function join(p) {
       const a = ethers.getAddress(p.address);
-      const ch = challenges.get(lower(a));
-      challenges.delete(lower(a));
+      const ch = store.takeChallenge ? await store.takeChallenge(a) : challenges.get(lower(a));
+      if (!store.takeChallenge) challenges.delete(lower(a));
       if (!ch || ch.exp < (await chainNow())) throw new Error('Запрос подписи устарел — повторите вход');
       if (lower(ethers.verifyMessage(ch.message, p.signature)) !== lower(a)) throw new Error('Подпись не прошла проверку');
       const name = String(p.name || '').trim().replace(/\s+/g, ' ').slice(0, 60) || 'Участник';
@@ -370,23 +372,23 @@
       return ['Табель «Пшик»', `Программа: ${program}`, `Адрес: ${a}`, `Интервалы: ${JSON.stringify(intervals)}`].join('\n');
     }
 
-    async function settleReport(key) {
+    async function settleReport(key, persist = true) {
       const r = await store.get(key);
       if (!r) throw new Error('Табель не найден');
       if (r.status !== 'pending') throw new Error('Табель уже обработан');
       const p = seed.programs[r.program];
       const sessions = attendance.schedule(p, meta.startDay);
       const others = [];
-      for (const k of await store.keys('report:')) {
-        if (k === key) continue;
-        const x = await store.get(k);
-        if (x && x.member === r.member && x.status === 'paid') others.push(...x.intervals);
+      const reports = store.listReports ? await store.listReports(r.member) :
+        await Promise.all((await store.keys('report:')).map((k) => store.get(k)));
+      for (const x of reports) {
+        if (x && x.key !== key && x.member === r.member && x.status === 'paid') others.push(...x.intervals);
       }
       let norm;
       try { norm = attendance.normalize(r.intervals, sessions, others); } catch (e) {
         r.status = 'review';
         r.reason = e.message;
-        await store.set(key, r);
+        if (persist) await store.set(key, r);
         cache.key = null;
         return r;
       }
@@ -394,14 +396,14 @@
       if (!amount) {
         r.status = 'rejected';
         r.reason = ERRORS.minimum;
-        await store.set(key, r);
+        if (persist) await store.set(key, r);
         cache.key = null;
         return r;
       }
       const evidence = ethers.keccak256(ethers.toUtf8Bytes(JSON.stringify({ v: 2, program: r.program, member: r.member, intervals: r.intervals, perSession: norm.perSession })));
       const receipt = await exec(organizer, 'settle', [r.program, r.member, norm.perSession, evidence]);
       Object.assign(r, { status: 'paid', perSession: norm.perSession, seconds: norm.total, amount, evidence, tx: receipt.hash, block: receipt.block, confirmedAt: await blockTime(receipt.block) });
-      await store.set(key, r);
+      if (persist) await store.set(key, r);
       cache.key = null;
       return r;
     }
@@ -479,6 +481,7 @@
     }
 
     async function appeals(addr) {
+      if (store.listCases) return store.listCases({ wallet: addr });
       const out = [];
       for (const k of await store.keys('appeal:')) {
         const x = await store.get(k);
@@ -605,11 +608,9 @@
 
     async function operatorView() {
       const names = await labels();
-      const reports = [];
-      for (const k of await store.keys('report:')) {
-        const r = await store.get(k);
-        if (r) reports.push(Object.assign({ name: names.get(lower(r.address)) || shortAddr(r.address) }, r));
-      }
+      const storedReports = store.listReports ? await store.listReports() :
+        await Promise.all((await store.keys('report:')).map((k) => store.get(k)));
+      const reports = storedReports.filter(Boolean).map((r) => ({ name: names.get(lower(r.address)) || shortAddr(r.address), ...r }));
       reports.sort((a, b) => b.submittedAt - a.submittedAt);
       const ordersRaw = (await read('allOrders'))[0];
       const orders = ordersRaw.map((x, id) => ({ id, buyer: x.buyer, buyerName: names.get(lower(x.buyer)) || shortAddr(x.buyer), item: N(x.item), amount: N(x.amount), rubKop: N(x.rubKop), stage: N(x.stage) })).reverse();
@@ -633,7 +634,7 @@
       const id = N(p.id);
       switch (action) {
         case 'resolveAppeal': return resolveAppeal(p);
-        case 'settle': return settleReport(String(p.key));
+        case 'settle': return settleReport(String(p.key), p.persist !== false);
         case 'reject': return rejectReport(String(p.key), p.reason);
         case 'closeProgram': return exec(organizer, 'closeProgram', [id]);
         case 'issue': return exec(partner, 'resolve', [id, true]);

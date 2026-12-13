@@ -1,16 +1,20 @@
-import path from 'node:path';
-import os from 'node:os';
-import { getAddress } from 'ethers';
-import { createStore } from './store.js';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { loadEnvFile } from 'node:process';
+import { connectDb } from '../server/db.mjs';
 
 const [action, input] = process.argv.slice(2);
 if (!['grant', 'revoke'].includes(action) || !input) throw Error('node scripts/admin.mjs grant|revoke LOGIN');
-const data = path.resolve(process.env.PSH_LOCAL_DATA || path.join(process.env.LOCALAPPDATA || os.homedir(), 'PshikLocalV2'));
-const store = createStore(data);
+const envFile = fileURLToPath(new URL('../.env', import.meta.url));
+if (fs.existsSync(envFile)) loadEnvFile(envFile);
 const login = input.toLowerCase();
-const row = store.get('login:' + login);
-if (!row) throw Error('Сначала зарегистрируйте этот логин в Пшике');
-const address = getAddress(JSON.parse(row.keystore).address);
-if (action === 'grant') store.set('admin:' + address, { login, grantedAt: Date.now() });
-else store.del('admin:' + address);
-console.log(login + (action === 'grant' ? ' получил права администратора' : ' переведён в участники'));
+const db = await connectDb();
+try {
+  const account = await db.repo.getAccount(login);
+  if (!account) throw Error('Сначала зарегистрируйте этот логин в Пшике');
+  if (action === 'grant') await db.repo.grantOperator(account.address);
+  else await db.repo.revokeOperator(account.address);
+  console.log(login + (action === 'grant' ? ' получил права администратора' : ' переведён в участники'));
+} finally {
+  await db.close();
+}

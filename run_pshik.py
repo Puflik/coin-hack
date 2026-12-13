@@ -30,6 +30,7 @@ def settings():
             env.setdefault(key.strip(), value.strip())
     env.setdefault("HACK_COIN_API_URL", "http://127.0.0.1:" + env.get("PORT", "4184"))
     env.setdefault("PSH_ARBITER_URL", "http://127.0.0.1:8080")
+    env.setdefault("DATABASE_URL", "postgresql://pshik:pshik-dev@127.0.0.1:5432/pshik")
     return env
 
 
@@ -53,6 +54,11 @@ def run():
             raise SystemExit("Установите pnpm 10 или npm вместе с Node.js.")
         runner = [pnpm] if pnpm else [npx, "--yes", "pnpm@10.12.1"]
         subprocess.run([*runner, "install", "--frozen-lockfile"], cwd=SITE, check=True)
+    if not (SITE / "server" / "node_modules" / "fastify" / "package.json").exists():
+        npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
+        if not npm:
+            raise SystemExit("Установите npm для зависимостей Fastify.")
+        subprocess.run([npm, "install", "--prefix", "server", "--no-audit", "--no-fund"], cwd=SITE, check=True)
     if args.command in ("admin", "revoke"):
         if not args.login:
             parser.error("Укажите зарегистрированный логин")

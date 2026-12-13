@@ -1,15 +1,35 @@
 # Минимальный вариант: сайт/узел/REST и Telegram-бот без арбитра.
 # Пуш в арбитр отключается сам: PSH_ARBITER_TOKEN не задаётся.
 services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: pshik
+      POSTGRES_USER: pshik
+      POSTGRES_PASSWORD: ${PSH_POSTGRES_PASSWORD:-pshik-dev}
+    ports:
+      - "127.0.0.1:${PSH_POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "pshik", "-d", "pshik"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
   pshik:
     build: ./pshik
     init: true
     ports:
       - "127.0.0.1:4184:4184"
     environment:
+      DATABASE_URL: postgresql://pshik:${PSH_POSTGRES_PASSWORD:-pshik-dev}@postgres:5432/pshik
       HACK_COIN_API_TOKEN: ${HACK_COIN_API_TOKEN:?Set HACK_COIN_API_TOKEN}
     volumes:
       - pshik_data:/var/lib/pshik
+    depends_on:
+      postgres:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4184/').then(res => {if (!res.ok) process.exit(1)}).catch(() => process.exit(1))"]
       interval: 3s
@@ -35,3 +55,4 @@ services:
 
 volumes:
   pshik_data:
+  postgres_data:
