@@ -14,45 +14,7 @@ PSH.uiState = PSH.uiState || {};
   const op = () => ethers.hexlify(ethers.randomBytes(32));
   const nowTs = () => Math.max(Math.floor(Date.now() / 1000), snap() ? snap().time : 0);
 
-  PSH.uiState.catalog = 'all';
-  PSH.uiState.orders = 'all';
   PSH.uiState.discount = 30;
-
-
-  /* ================= КАТАЛОГ ================= */
-
-  const CATS = [['all', 'Всё'], ['0', 'Столовая'], ['1', 'Магазины'], ['2', 'Клубы и услуги']];
-
-  PSH.screens.catalog = {
-    title: 'Каталог',
-    nav: 'catalog',
-    render() {
-      const f = PSH.uiState.catalog;
-      const items = M.items().filter((p) => !p.hidden && (f === 'all' || String(p.sector) === f));
-      const joined = M.joined();
-      return `<div class="page page-enter">
-        <div class="container">
-          <div class="page-head">
-            <div>
-              <h1>Каталог кампуса</h1>
-              <p class="page-head__sub muted">Выберите товар и оплатите заказ листиками.</p>
-            </div>
-            ${joined ? `<a class="btn btn--soft btn--sm" href="#/orders">${icon('box', 'icon--sm')} Мои заказы</a>` : ''}
-          </div>
-          <div class="chips" role="group" aria-label="Категории">
-            ${CATS.map(([v, label]) => `<button class="chip ${f === v ? 'chip--active' : ''}" data-action="catalog-filter" data-v="${v}" aria-pressed="${f === v}">${label}</button>`).join('')}
-          </div>
-          <div class="product-grid mt-4">${items.map((p) => PSH.comp.productCard(p)).join('')}</div>
-
-        </div>
-      </div>`;
-    },
-  };
-
-  PSH.actions['catalog-filter'] = function (el) {
-    PSH.uiState.catalog = el.dataset.v;
-    PSH.render();
-  };
 
   /* ================= ТОВАР ================= */
 
@@ -189,48 +151,20 @@ PSH.uiState = PSH.uiState || {};
 
   const ORDER_BADGE = (o) => (o.stage === 1 ? badge('wait', 'К выдаче') : o.stage === 2 ? badge('ok', 'Выдан') : badge('neutral', 'Возвращён'));
 
-  PSH.screens.orders = {
-    title: 'Заказы',
-    nav: 'catalog',
-    auth: true,
-    render() {
-      const s = snap();
-      const f = PSH.uiState.orders;
-      const list = s.orders.filter((o) => f === 'all' || String(o.stage) === f);
-      const chips = `<div class="chips" role="group" aria-label="Статусы">
-        ${[['all', 'Все'], ['1', 'К выдаче'], ['2', 'Выдан'], ['3', 'Возвращён']].map(([v, l]) => `<button class="chip ${f === v ? 'chip--active' : ''}" data-action="orders-filter" data-v="${v}" aria-pressed="${f === v}">${l}</button>`).join('')}
-      </div>`;
-      const items = M.items();
-      return `<div class="page page-enter">
-        <div class="container" style="max-width:760px">
-          <div class="page-head"><div>
-            <h1>Мои заказы</h1>
-            <p class="page-head__sub muted">Сумма, место выдачи и статус каждого заказа. Код выдачи показывается кассиру.</p>
-          </div></div>
-          ${chips}
-          ${list.length ? `<div class="col gap-4 mt-4">${list.map((o) => {
-            const p = items[o.item] || {};
-            return `<a class="order-card" href="#/orders/${o.id}">
-              <div class="order-card__top">
-                <div class="row gap-3">
-                  <img class="order-card__thumb" src="${p.img || ''}" alt="">
-                  <div><b>${esc(M.orderTitle(o))}</b>
-                    <div class="muted small">Заказ №${o.id + 1} · ${o.created ? esc(fmt.dateTime(o.created)) : ''}</div>
-                    <div class="small"><b class="num">${num(o.amount)} PSH${o.rubKop ? ' + ' + rubFromKop(o.rubKop) : ''}</b></div></div>
-                </div>${ORDER_BADGE(o)}
-              </div>
-              <div class="row-2 small"><span class="muted">${esc(p.place || '')}</span><span class="muted">${o.stage === 1 ? 'Выдать до ' + esc(fmt.dateTime(o.expiry)) : o.resolvedAt ? esc(fmt.dateTime(o.resolvedAt)) : ''}</span></div>
-            </a>`;
-          }).join('')}</div>` : `<div class="empty"><img src="assets/mascot/st-faint.webp" alt="">
-            <h3>Заказов с таким статусом нет</h3><p>Загляните в каталог кампуса.</p><a class="btn btn--soft" href="#/catalog">В каталог</a></div>`}
-        </div>
-      </div>`;
-    },
-  };
-
-  PSH.actions['orders-filter'] = function (el) {
-    PSH.uiState.orders = el.dataset.v;
-    PSH.render();
+  PSH.comp.chainOrderCard = (order, product = {}) => {
+    const pickup = order.stage === 1 && product.place ? `Товар ждёт вас по адресу «${esc(product.place)}»` : esc(product.place || '');
+    return `<a class="order-card" href="#/orders/${order.id}">
+      <div class="order-card__top">
+        <div class="row gap-3">
+          ${product.img ? `<img class="order-card__thumb" src="${esc(product.img)}" alt="">` : ''}
+          <div><b>${esc(M.orderTitle(order))}</b>
+            <div class="muted small">Заказ №${order.id + 1} · ${order.created ? esc(fmt.dateTime(order.created)) : ''}</div>
+            <div class="small"><b class="num">${num(order.amount)} PSH${order.rubKop ? ' + ' + rubFromKop(order.rubKop) : ''}</b></div>
+          </div>
+        </div>${ORDER_BADGE(order)}
+      </div>
+      <p class="muted small">${pickup}</p>
+    </a>`;
   };
 
   PSH.screens.order = {

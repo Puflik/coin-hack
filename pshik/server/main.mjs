@@ -10,6 +10,10 @@ import { compile } from '../scripts/compile.mjs';
 import { integration } from '../scripts/integration.mjs';
 import { connectDb } from './db.mjs';
 import { buildHttp } from './http.mjs';
+import { managementDb } from './management-db.mjs';
+import { bootstrapConfiguredAdmin } from './admin-auth.mjs';
+import { shopPayments } from './shop-payments.mjs';
+import { managedEvents, programDefinition } from './managed-events.mjs';
 import { importLegacy, loadChainIdentity, readLegacy } from './legacy.mjs';
 
 const envFile = fileURLToPath(new URL('../.env', import.meta.url));
@@ -23,13 +27,16 @@ const port = Number(process.env.PORT || 4184);
 const origin = process.env.PSH_PUBLIC_ORIGIN || 'http://127.0.0.1:' + port;
 const listenHost = process.env.PSH_LISTEN || '127.0.0.1';
 const seed = require('../web/js/seed.js');
+const attendance = require('../web/js/attendance.js');
 const artifact = await compile();
 const db = await connectDb();
 const { repo } = db;
+const management = managementDb(db.pool);
 let provider;
 let server;
 
 try {
+  await bootstrapConfiguredAdmin(management);
   fs.mkdirSync(data, { recursive: true, mode: 0o700 });
   const imported = await repo.getSetting('legacy_imported');
   const hasIdentity = fs.existsSync(path.join(data, 'chain-identity.json'));
@@ -54,15 +61,20 @@ try {
   });
   const net = require('../web/js/network.js').create({
     ethers, artifact, store: repo.store, origin, mnemonic: config.mnemonic, seed,
-    attendance: require('../web/js/attendance.js'), request: (method, params) => provider.request({ method, params }),
+    attendance, managedPrograms: async () => (await management.listEventPrograms()).map((event) => programDefinition(event, attendance)),
+    request: (method, params) => provider.request({ method, params }),
   });
   if (initialized && await provider.request({ method: 'eth_getCode', params: [net.address, 'latest'] }) === '0x') {
     throw Error('В текущем ledger отсутствует сохранённый LeafEconomy');
   }
   await net.ensureSetup();
+  await net.ensureShopPartner();
   if (!initialized) await repo.setSetting('chain_ready', true);
   const core = integration({ repo, net, seed });
-  server = buildHttp({ repo, net, core, root, origin, listenHost, port, logger: { level: process.env.LOG_LEVEL || 'warn' } });
+  const payments = shopPayments(management, net);
+  const events = managedEvents({ data: management, repo, net, core, attendance, seedCount: seed.programs.length });
+  server = await buildHttp({ repo, data: management, payments, events, net, core, root, origin, listenHost, port,
+    logger: { level: process.env.LOG_LEVEL || 'warn' } });
   await server.app.listen({ port, host: listenHost });
 
   const running = new Set();
@@ -84,6 +96,9 @@ try {
     periodic(core.runReview, 1000),
     periodic(() => server.enqueue(() => core.recoverPayouts((error, id) => server.app.log.warn({ err: error, id }, 'Выплата ожидает сверки'))), 15000),
     periodic(repo.purgeExpiredLogin, 60000),
+    periodic(management.purgeExpired, 60000),
+    periodic(() => server.enqueue(payments.recover), 5000),
+    periodic(() => server.enqueue(events.recover), 5000),
   ];
   console.log('Пшик: ' + origin + '\nДанные блокчейна: ' + data + '\nПрава администратора: node scripts/admin.mjs grant ЛОГИН');
 

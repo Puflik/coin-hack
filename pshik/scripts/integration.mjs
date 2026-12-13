@@ -37,11 +37,12 @@ export function integration({ repo, net, seed, env = process.env }) {
         !timingSafeEqual(Buffer.from(hash(secret)), Buffer.from(hash(supplied)))) fail(401, 'unauthorized');
   }
 
-  function postReport(owner, text, key, source = 'telegram', topic = 'reward', ref = '', program) {
+  async function postReport(owner, text, key, source = 'telegram', topic = 'reward', ref = '', program) {
     text = typeof text === 'string' ? text.trim() : '';
     if (!text || text.length > 2000 || typeof key !== 'string' || !key || key.length > 200) fail(422, 'invalid_report', 'Проверьте текст обращения');
     if (!topics.has(topic) || typeof ref !== 'string' || ref.length > 120) fail(422, 'invalid_report', 'Проверьте тему и номер операции');
-    if (topic === 'reward' && source === 'site' && (!Number.isInteger(program) || !seed.programs[program])) fail(422, 'invalid_report', 'Выберите мероприятие');
+    if (topic === 'reward' && source === 'site' && (!Number.isInteger(program)
+      || !(seed.programs[program] || await net.getProgram?.(program)))) fail(422, 'invalid_report', 'Выберите мероприятие');
     if (topic !== 'reward') program = undefined;
     const fingerprint = hash(JSON.stringify(program === undefined ? [text, topic, ref] : [text, topic, ref, program]));
     return repo.transaction(async (data) => {
@@ -80,16 +81,19 @@ export function integration({ repo, net, seed, env = process.env }) {
     return { minutes, hourly_rate: payable ? hourly_rate : null, paid, expected, signature: r.signature };
   }
 
-  async function prepare(id, actor, key) {
+  async function prepare(id, actor, key, manual = false) {
     const snapshot = await net.snapshot((await get(id)).address);
     return repo.transaction(async (data) => {
       await data.lockCase(id);
       const c = await get(id, data);
       const r = await data.getReport(key);
       requireState(c.topic === 'reward', 'Табель применяется к спору о начислении');
-      requireState(!['approved', 'paying', 'already_paid', 'resolved', 'rejected'].includes(c.status), 'Дело уже обработано');
       requireState(r && r.address === c.address && ['pending', 'paid'].includes(r.status), 'Нужен подписанный табель участника');
       requireState(c.program == null || c.program === r.program, 'Табель относится к другому мероприятию');
+      if (manual && c.evidence?.signature === r.signature && ['awaiting_approval', 'paying', 'approved', 'already_paid'].includes(c.status)) return c;
+      const reopenedAttendance = c.status === 'rejected' && r.status === 'pending'
+        && (manual || c.source === 'organizer');
+      requireState(reopenedAttendance || !['approved', 'paying', 'already_paid', 'resolved', 'rejected'].includes(c.status), 'Дело уже обработано');
       c.evidence = { key: r.key, program: r.program, revision: randomUUID(), ...facts(r, snapshot) };
       c.confirmedBy = actor;
       c.confirmedAt = now();
@@ -97,9 +101,23 @@ export function integration({ repo, net, seed, env = process.env }) {
       delete c.review;
       delete c.amount;
       delete c.tx;
+      if (manual) {
+        const program = snapshot.programs[r.program];
+        requireState(c.evidence.paid || (program?.open && program.my?.role === r.role && snapshot.me?.active && r.expected > 0),
+          'Для выплаты нужна активная запись и табель с начислением');
+        c.evidence.hourly_rate = program.rate[r.role];
+        c.status = c.evidence.paid ? 'already_paid' : 'awaiting_approval';
+        c.review = {
+          outcome: c.evidence.paid ? 'already_paid' : 'recommend_payment',
+          source: 'manual',
+          explanation: c.evidence.paid ? 'Выплата уже проведена' : 'Табель подтверждён администратором мероприятия',
+        };
+        c.reviewedAt = now();
+      }
       await data.saveRevision(c);
       await data.saveCase(c);
-      await data.enqueueReview(c.evidence.revision);
+      if (manual) await data.saveRecommendation(c);
+      else await data.enqueueReview(c.evidence.revision);
       return c;
     });
   }
@@ -235,17 +253,27 @@ export function integration({ repo, net, seed, env = process.env }) {
     if (!await admin(actor)) fail(403, 'forbidden', 'Требуется аккаунт администратора');
     if (action === 'list') {
       const [reports, list] = await Promise.all([repo.listReports(), cases()]);
+      const managedTitles = new Map(await Promise.all([...new Set(reports.map((report) => report.program))]
+        .filter((program) => !seed.programs[program])
+        .map(async (program) => [program, (await net.getProgram?.(program))?.title])));
       return list.map((c) => ({
         ...c,
         options: reports
           .filter((r) => c.topic === 'reward' && (c.program == null || c.program === r.program) && r.address.toLowerCase() === c.address.toLowerCase() && ['paid', 'pending'].includes(r.status))
           .map((r) => ({
             key: r.key,
-            title: seed.programs[r.program].title || seed.programs[r.program].key,
+            title: seed.programs[r.program]?.title || seed.programs[r.program]?.key || managedTitles.get(r.program) || `Программа №${r.program}`,
             minutes: Math.floor(r.seconds / 60),
             amount: r.expected,
           })),
       }));
+    }
+    if (action === 'confirmEventReport') {
+      const r = await repo.getReport(String(p.key));
+      requireState(r?.key === p.key && r?.program === p.program, 'Табель не найден');
+      requireState((await net.getProgram?.(r.program))?.sessions, 'Табель относится к другой программе');
+      const { c } = await postReport(r.address, 'Подтверждение табеля мероприятия', r.key, 'event_attendance', 'reward', r.key, r.program);
+      return prepare(c.id, actor, r.key, true);
     }
     if (action === 'confirmReport') {
       const r = await repo.getReport(String(p.key));

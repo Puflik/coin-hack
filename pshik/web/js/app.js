@@ -21,10 +21,14 @@ window.PSH = window.PSH || {};
     { re: /^#\/activity\/([^/]+)$/, screen: 'receipt', key: 'id' },
     { re: /^#\/events$/, screen: 'events' },
     { re: /^#\/events\/([^/]+)$/, screen: 'event', key: 'id' },
-    { re: /^#\/catalog$/, screen: 'catalog' },
+    { re: /^#\/(?:catalog|shop)$/, screen: 'shop' },
+    { re: /^#\/(?:catalog|shop)\/product\/([^/]+)$/, screen: 'shopProduct', key: 'id' },
+    { re: /^#\/(?:catalog|shop)\/cart$/, screen: 'shopCart' },
     { re: /^#\/catalog\/([^/]+)$/, screen: 'product', key: 'id' },
-    { re: /^#\/orders$/, screen: 'orders' },
-    { re: /^#\/orders\/([^/]+)$/, screen: 'order', key: 'id' },
+    { re: /^#\/managed-events\/([^/]+)$/, screen: 'managedEvent', key: 'id' },
+    { re: /^#\/(?:shop\/)?orders$/, screen: 'shopOrders' },
+    { re: /^#\/orders\/(\d+)$/, screen: 'order', key: 'id' },
+    { re: /^#\/(?:shop\/)?orders\/([^/]+)$/, screen: 'shopOrder', key: 'id' },
     { re: /^#\/join$/, screen: 'join' },
     { re: /^#\/profile$/, screen: 'profile' },
     { re: /^#\/inbox$/, screen: 'inbox' },
@@ -101,7 +105,7 @@ window.PSH = window.PSH || {};
         <main id="app" tabindex="-1"></main>
         <footer class="site-foot"><div class="container small muted">
           «Пшик» · учебная сеть ИРИТ–РТФ УрФУ · листики не имеют денежной стоимости ·
-          <a href="#/about">Как устроена сеть</a> · <a href="#/explorer">Обозреватель</a> · <a href="#/operator">Кабинет демо-ролей</a>
+          <a href="#/about">Как устроена сеть</a> · <a href="#/explorer">Обозреватель</a> · <a href="/admin/">Вход для администратора</a>
         </div></footer>
       </div>
       <nav class="tabbar" aria-label="Основные разделы">${tabs}</nav>`;

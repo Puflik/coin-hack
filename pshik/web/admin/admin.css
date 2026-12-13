@@ -1,0 +1,38 @@
+:root { color-scheme: light; font-family: system-ui, sans-serif; color: #17261d; background: #f2f5ef; --border: #cdd9ce; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+header, main { width: min(100% - 2rem, 66rem); margin: 0 auto; }
+header, nav, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+header { min-height: 4.25rem; border-bottom: 1px solid var(--border); }
+.brand { margin-right: auto; font-size: 1.4rem; font-weight: 750; text-decoration: none; }
+main { padding-bottom: 3rem; }
+h1 { font-size: clamp(1.7rem, 4vw, 2.45rem); }
+h2 { font-size: 1.45rem; }
+a { color: #245737; }
+nav { border-bottom: 1px solid var(--border); padding-block: .4rem 1rem; }
+button, input, textarea, select { font: inherit; border: 1px solid var(--border); border-radius: .45rem; }
+button { padding: .5rem .85rem; background: white; color: inherit; cursor: pointer; min-height: 2.5rem; }
+button[aria-current], form button:not([type]), .primary { background: #245737; color: white; border-color: #245737; }
+button:disabled { opacity: .6; cursor: wait; }
+input, textarea, select { width: 100%; padding: .55rem; background: #fff; color: inherit; }
+label { display: grid; gap: .35rem; min-width: 0; }
+form, article, fieldset { display: grid; gap: .75rem; background: #fff; border: 1px solid var(--border); border-radius: .65rem; padding: 1rem; }
+form { max-width: 52rem; }
+#login, #activate { max-width: 26rem; }
+#feedback:empty { display: none; }
+#feedback[data-error] { color: #982c20; }
+fieldset { margin: 0; min-width: 0; }
+fieldset > button { justify-self: start; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .75rem; }
+.list { display: grid; gap: .7rem; margin-block: 1rem; }
+.role { display: grid; grid-template-columns: 2fr 1fr 1fr auto; gap: .5rem; align-items: end; margin-bottom: .6rem; }
+article p, article h3 { margin: 0; overflow-wrap: anywhere; }
+article [data-report-feedback] { color: #982c20; }
+article img { width: 5rem; height: 5rem; object-fit: cover; border-radius: .4rem; }
+article small { color: #4a6050; }
+dialog { max-width: min(94vw, 29rem); border: 1px solid var(--border); border-radius: .65rem; color: inherit; }
+dialog::backdrop { background: rgb(23 38 29 / 55%); }
+.scanner-preview { display: grid; place-items: center; min-height: 9rem; padding: 1rem; text-align: center; border: 1px dashed var(--border); border-radius: .5rem; }
+.role input[readonly] { background: #f2f5ef; }
+@media (max-width: 34rem) { .role { grid-template-columns: 1fr 1fr; } }

@@ -5,7 +5,10 @@ import { Type } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import { ethers } from 'ethers';
 import Fastify from 'fastify';
+import swagger from '@fastify/swagger';
+import swaggerUi from '@fastify/swagger-ui';
 import { createApi } from '../scripts/api.mjs';
+import { managementRoutes } from './management-http.mjs';
 
 const JsonObject = Type.Record(Type.String(), Type.Unknown());
 const Address = Type.String({ pattern: '^0x[0-9a-fA-F]{40}$' });
@@ -46,7 +49,7 @@ const loginName = (value) => {
   return value.toLowerCase();
 };
 
-export function buildHttp({ repo, net, core, root, origin, listenHost, port, logger = false }) {
+export async function buildHttp({ repo, data, payments, events, net, core, root, origin, listenHost, port, logger = false }) {
   const app = Fastify({ logger, exposeHeadRoutes: false, ajv: { customOptions: { coerceTypes: false, removeAdditional: false } } });
   const api = createApi({ repo, net, core });
   const cookieFlags = 'Path=/; HttpOnly; SameSite=Strict' + (origin.startsWith('https:') ? '; Secure' : '');
@@ -57,6 +60,21 @@ export function buildHttp({ repo, net, core, root, origin, listenHost, port, log
     return job;
   };
   const publicHostAllowed = (req) => listenHost === '0.0.0.0' || req.headers.host === '127.0.0.1:' + port;
+  await app.register(swagger, {
+    openapi: {
+      info: { title: 'Пшик API', version: '1.0.0' },
+      components: {
+        securitySchemes: {
+          bearerAuth: { type: 'http', scheme: 'bearer' },
+          studentCookie: { type: 'apiKey', in: 'cookie', name: 'pshik_session', description: 'Войдите на сайте в этой вкладке или в том же браузере.' },
+          adminCookie: { type: 'apiKey', in: 'cookie', name: 'pshik_admin', description: 'Откройте сессию через /admin/ или POST /api/v1/admin/auth/login.' },
+        },
+      },
+    },
+  });
+  await app.register(swaggerUi, { routePrefix: '/docs', staticCSP: true });
+  managementRoutes(app, { data, repo, net, core, payments, events, enqueue, origin, publicHostAllowed, readCookie });
+  app.get('/admin', { schema: { hide: true } }, (_req, reply) => reply.redirect('/admin/'));
 
   async function grant(req, reply, address) {
     const token = randomBytes(32).toString('hex');
@@ -100,6 +118,7 @@ export function buildHttp({ repo, net, core, root, origin, listenHost, port, log
     if (method === 'operator' || method === 'operatorView') {
       if (!owner || !await core.admin(owner)) reject('Требуется аккаунт администратора');
       if (method === 'operator' && args[0] === 'settle') reject('Подтвердите табель и получите рекомендацию арбитра');
+      if (method === 'operator' && args[0] === 'closeProgram') await events.guardLegacyClose(args[1]?.id);
       if (method === 'operatorView') return { ...(await net.operatorView()), cases: await core.adminCall(owner, 'list') };
       return net[method](...args);
     }
@@ -108,7 +127,9 @@ export function buildHttp({ repo, net, core, root, origin, listenHost, port, log
     if (method === 'telegramLink') reject('Создание новых привязок Telegram пока недоступно');
     if (method === 'caseAdmin') return core.adminCall(owner, ...args);
     if (method === 'submit') {
-      if (ethers.Transaction.from(p).from !== owner) reject('Подпись другого кошелька');
+      const tx = ethers.Transaction.from(p);
+      if (tx.from !== owner) reject('Подпись другого кошелька');
+      await events.guardStudentTransaction(tx);
       return net.broadcast(p);
     }
     if (method === 'appeals') return repo.listCases({ wallet: owner });
@@ -126,7 +147,9 @@ export function buildHttp({ repo, net, core, root, origin, listenHost, port, log
     if (!publicHostAllowed(req) || req.headers.origin !== origin || req.headers['content-type'] !== 'application/json') reply.code(403).send();
   }
 
-  app.post('/api', { bodyLimit: 100000, onRequest: browserHeaders, schema: { body: BrowserCall } }, async (req, reply) => {
+  app.post('/api', { bodyLimit: 100000, onRequest: browserHeaders, schema: {
+    summary: 'Вызов учебного узла из студенческого сайта', tags: ['Студенческий сайт'], body: BrowserCall,
+  } }, async (req, reply) => {
     const { method, args } = req.body;
     const shape = browserArgs.get(method);
     if (shape && !Value.Check(shape, args)) reject(method === 'account' ? 'Неверный логин или пароль' : 'Проверьте параметры запроса');
@@ -136,7 +159,7 @@ export function buildHttp({ repo, net, core, root, origin, listenHost, port, log
 
   async function restHeaders(req, reply) {
     reply.header('cache-control', 'no-store');
-    if (!publicHostAllowed(req) || req.headers.origin) {
+    if (!publicHostAllowed(req) || (req.headers.origin && req.headers.origin !== origin)) {
       reply.code(403).send({ code: 'forbidden' });
       return;
     }
@@ -152,7 +175,10 @@ export function buildHttp({ repo, net, core, root, origin, listenHost, port, log
   }
 
   function addRest(method, suffix, schema = {}) {
-    app.route({ method, url: '/api/v1/' + suffix, bodyLimit: 16384, onRequest: restHeaders, schema, handler: rest });
+    app.route({ method, url: '/api/v1/' + suffix, bodyLimit: 16384, onRequest: restHeaders, schema: {
+      tags: [suffix.startsWith('arbiter/') ? 'Арбитр' : 'Telegram'],
+      security: [{ bearerAuth: [] }], ...schema,
+    }, handler: rest });
   }
 
   addRest('GET', 'wallet/balance', { querystring: TelegramQuery });
@@ -175,6 +201,12 @@ export function buildHttp({ repo, net, core, root, origin, listenHost, port, log
       if (error.validation || error.code === 'FST_ERR_CTP_INVALID_JSON_BODY' || error.code === 'FST_ERR_CTP_EMPTY_JSON_BODY' || error instanceof SyntaxError) status = 422;
       if (error.retryAfter) reply.header('retry-after', error.retryAfter);
       if (status === 500) req.log.error({ code: databaseError ? error.cause?.code : error.code }, 'REST request failed');
+      if (req.routeOptions.config.management) {
+        return reply.code(status).send({
+          code: status === 500 ? 'internal_error' : error.status ? error.code : 'invalid_request',
+          ...(status < 500 && { message: error.validation ? 'Проверьте параметры запроса' : error.message }),
+        });
+      }
       return reply.code(status).send({ code: status === 500 ? 'internal_error' : error.status ? error.code : 'invalid_report' });
     }
     if (databaseError) {
@@ -193,7 +225,8 @@ export function buildHttp({ repo, net, core, root, origin, listenHost, port, log
       if (req.headers.origin) return reply.code(403).send({ code: 'forbidden' });
       return rest(req, reply);
     }
-    const file = path.resolve(root, '.' + decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname));
+    const staticPath = url.pathname === '/' ? '/index.html' : url.pathname === '/admin/' ? '/admin/index.html' : url.pathname;
+    const file = path.resolve(root, '.' + decodeURIComponent(staticPath));
     const relative = path.relative(root, file);
     if (req.method !== 'GET' || relative.startsWith('..') || path.isAbsolute(relative) || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return reply.code(404).send();
     return reply.type(types[path.extname(file)] || 'application/octet-stream').send(fs.createReadStream(file));

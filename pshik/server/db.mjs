@@ -9,6 +9,8 @@ import pg from 'pg';
 export const addressKey = (address) => ethers.getAddress(address).toLowerCase();
 const addressOut = (value) => value == null ? undefined : ethers.getAddress(value);
 const addressOrNull = (value) => value == null ? null : addressKey(value);
+const adminId = (actor) => actor && !actor.startsWith('0x') ? actor : null;
+const actorWallet = (actor) => adminId(actor) ? null : addressOrNull(actor);
 const time = (value) => value == null ? undefined : Math.floor(new Date(value).getTime() / 1000);
 const at = (seconds) => seconds == null ? null : new Date(seconds * 1000);
 const num = (value) => value == null ? undefined : Number(value);
@@ -37,7 +39,8 @@ function caseRow(row) {
     id: row.id, address: addressOut(row.wallet_address), program: row.program_id ?? undefined, topic: row.topic,
     ref: row.reference, source: row.source, text: row.body, status: row.status, createdAt: time(row.created_at),
     amount: num(row.result_amount), tx: row.result_tx_hash ?? undefined, answer: row.legacy_answer ?? undefined,
-    checkedBy: addressOut(row.manual_review_by), approvedBy: addressOut(row.approved_by), approvalAt: time(row.approved_at),
+    checkedBy: row.manual_review_admin_id ?? addressOut(row.manual_review_by),
+    approvedBy: row.approved_admin_id ?? addressOut(row.approved_by), approvalAt: time(row.approved_at),
   };
   if (row.active_revision_id) {
     c.evidence = {
@@ -45,7 +48,7 @@ function caseRow(row) {
       revision: row.active_revision_id, signature: row.report_signature, minutes: row.confirmed_minutes,
       hourly_rate: num(row.hourly_rate_psh) ?? null, paid: row.already_paid, expected: num(row.expected_psh),
     };
-    c.confirmedBy = addressOut(row.confirmed_by);
+    c.confirmedBy = row.confirmed_admin_id ?? addressOut(row.confirmed_by);
     c.confirmedAt = time(row.confirmed_at);
   }
   if (row.outcome) {
@@ -61,8 +64,8 @@ const selectReports = sql`SELECT r.*, w.address, p.evidence_hash, p.tx_hash, p.b
   LEFT JOIN payouts p ON p.program_id = r.program_id AND p.member_id = r.member_id AND p.status = 'confirmed'`;
 const selectCases = sql`SELECT c.*, r.program_id AS revision_program, r.member_id AS revision_member,
     r.report_signature, r.confirmed_minutes, r.hourly_rate_psh, r.expected_psh, r.already_paid,
-    r.confirmed_by, r.confirmed_at, d.outcome, d.source AS review_source, d.explanation, d.model_explanation,
-    d.created_at AS reviewed_at, p.approved_by, p.approved_at
+    r.confirmed_by, r.confirmed_admin_id, r.confirmed_at, d.outcome, d.source AS review_source, d.explanation, d.model_explanation,
+    d.created_at AS reviewed_at, p.approved_by, p.approved_admin_id, p.approved_at
   FROM cases c LEFT JOIN case_revisions r ON r.id = c.active_revision_id
   LEFT JOIN case_recommendations d ON d.revision_id = r.id LEFT JOIN payouts p ON p.revision_id = r.id`;
 
@@ -88,6 +91,8 @@ export function repository(db) {
   const listReports = async (member) => (await rows(member
     ? sql`${selectReports} WHERE r.member_id = ${member} ORDER BY r.program_id`
     : sql`${selectReports} ORDER BY r.submitted_at DESC, r.program_id, r.member_id`)).map(reportRow);
+  const listProgramReports = async (program) => (await rows(sql`${selectReports}
+    WHERE r.program_id = ${program} ORDER BY r.submitted_at DESC, r.member_id`)).map(reportRow);
 
   async function saveReport(report) {
     const signedMessage = report.message ?? ['Табель «Пшик»', `Программа: ${report.program}`, `Адрес: ${report.address}`,
@@ -110,6 +115,10 @@ export function repository(db) {
   }
 
   const getCase = async (id) => caseRow(await one(sql`${selectCases} WHERE c.id = ${id}`));
+  const attendanceCases = async (program) => (await rows(sql`${selectCases}
+    WHERE (c.source = 'event_attendance' OR (c.source = 'organizer' AND r.id IS NOT NULL))
+      ${program == null ? sql`` : sql`AND COALESCE(c.program_id, r.program_id) = ${program}`}
+    ORDER BY c.updated_at DESC, c.id`)).map(caseRow);
   const lockCase = (id) => one(sql`SELECT id FROM cases WHERE id = ${id} FOR UPDATE`);
 
   async function listCases({ wallet, queue = false, limit } = {}) {
@@ -121,21 +130,22 @@ export function repository(db) {
 
   async function saveCase(c) {
     await rows(sql`INSERT INTO cases (id, wallet_address, program_id, topic, source, body, reference, status, created_at,
-        active_revision_id, manual_review_by, legacy_answer, legacy_review, result_amount, result_tx_hash)
+        active_revision_id, manual_review_by, manual_review_admin_id, legacy_answer, legacy_review, result_amount, result_tx_hash)
       VALUES (${c.id}, ${addressKey(c.address)}, ${c.program ?? null}, ${c.topic}, ${c.source ?? 'site'}, ${c.text},
-        ${c.ref ?? ''}, ${c.status ?? 'open'}, ${at(c.createdAt)}, ${c.evidence?.revision ?? null}, ${addressOrNull(c.checkedBy)},
+        ${c.ref ?? ''}, ${c.status ?? 'open'}, ${at(c.createdAt)}, ${c.evidence?.revision ?? null}, ${actorWallet(c.checkedBy)}, ${adminId(c.checkedBy)},
         ${c.answer ?? null}, ${json(c.evidence ? null : c.review)}, ${c.amount ?? null}, ${c.tx ?? null})
       ON CONFLICT (id) DO UPDATE SET status = excluded.status, active_revision_id = excluded.active_revision_id,
-        manual_review_by = excluded.manual_review_by, legacy_answer = excluded.legacy_answer, legacy_review = excluded.legacy_review,
+        manual_review_by = excluded.manual_review_by, manual_review_admin_id = excluded.manual_review_admin_id,
+        legacy_answer = excluded.legacy_answer, legacy_review = excluded.legacy_review,
         result_amount = excluded.result_amount, result_tx_hash = excluded.result_tx_hash, updated_at = now()`);
     return c;
   }
 
   const saveRevision = (c) => rows(sql`INSERT INTO case_revisions (id, case_id, program_id, member_id, report_signature,
-      confirmed_minutes, hourly_rate_psh, expected_psh, already_paid, confirmed_by, confirmed_at)
+      confirmed_minutes, hourly_rate_psh, expected_psh, already_paid, confirmed_by, confirmed_admin_id, confirmed_at)
     VALUES (${c.evidence.revision}, ${c.id}, ${c.evidence.program}, ${c.evidence.key.split(':')[2]}, ${c.evidence.signature},
       ${intArray(c.evidence.minutes)}, ${c.evidence.hourly_rate ?? null}, ${c.evidence.expected}, ${c.evidence.paid},
-      ${addressKey(c.confirmedBy)}, ${at(c.confirmedAt)})`);
+      ${actorWallet(c.confirmedBy)}, ${adminId(c.confirmedBy)}, ${at(c.confirmedAt)})`);
 
   const saveRecommendation = (c) => rows(sql`INSERT INTO case_recommendations (revision_id, outcome, source, explanation,
       model_explanation, created_at) VALUES (${c.evidence.revision}, ${c.review.outcome}, ${c.review.source},
@@ -161,10 +171,11 @@ export function repository(db) {
 
   const pendingPayoutCases = () => rows(sql`SELECT c.id FROM payouts p JOIN cases c ON c.active_revision_id = p.revision_id
     WHERE p.status = 'paying' AND c.status = 'paying' ORDER BY p.approved_at, c.id`);
-  const claimPayout = (c, actor, r) => one(sql`INSERT INTO payouts (program_id, member_id, revision_id, status, approved_by, approved_at)
-    VALUES (${r.program}, ${r.member}, ${c.evidence.revision}, 'paying', ${addressKey(actor)}, now())
+  const claimPayout = (c, actor, r) => one(sql`INSERT INTO payouts (program_id, member_id, revision_id, status, approved_by, approved_admin_id, approved_at)
+    VALUES (${r.program}, ${r.member}, ${c.evidence.revision}, 'paying', ${actorWallet(actor)}, ${adminId(actor)}, now())
     ON CONFLICT (program_id, member_id) DO UPDATE SET revision_id = excluded.revision_id, status = 'paying',
       approved_by = CASE WHEN payouts.status = 'paying' THEN payouts.approved_by ELSE excluded.approved_by END,
+      approved_admin_id = CASE WHEN payouts.status = 'paying' THEN payouts.approved_admin_id ELSE excluded.approved_admin_id END,
       approved_at = CASE WHEN payouts.status = 'paying' THEN payouts.approved_at ELSE excluded.approved_at END, last_error = NULL
     WHERE payouts.status = 'failed' OR (payouts.status = 'paying' AND payouts.revision_id = excluded.revision_id)
     RETURNING revision_id`);
@@ -184,7 +195,9 @@ export function repository(db) {
   const saveAccount = (login, address, proof, keystore) => rows(sql`INSERT INTO accounts
     (wallet_address, login_normalized, login_proof_hash, encrypted_keystore_json)
     VALUES (${addressKey(address)}, ${login}, ${hexBytes(proof)}, ${keystore})`);
-  const isAdmin = async (address) => !!address && Boolean(await one(sql`SELECT 1 FROM operator_roles WHERE wallet_address = ${addressKey(address)}`));
+  const isAdmin = async (actor) => !!actor && Boolean(await one(adminId(actor)
+    ? sql`SELECT 1 FROM admin_accounts WHERE id = ${actor} AND password_hash IS NOT NULL AND disabled_at IS NULL`
+    : sql`SELECT 1 FROM operator_roles WHERE wallet_address = ${addressKey(actor)}`));
   const grantOperator = (address, grantedAt = new Date()) => rows(sql`INSERT INTO operator_roles (wallet_address, granted_at)
     VALUES (${addressKey(address)}, ${grantedAt}) ON CONFLICT (wallet_address) DO UPDATE SET granted_at = excluded.granted_at`);
   const revokeOperator = (address) => rows(sql`DELETE FROM operator_roles WHERE wallet_address = ${addressKey(address)}`);
@@ -252,7 +265,7 @@ export function repository(db) {
   };
   return { store, transaction, getProfile, saveProfile, getAccount, accountForWallet, saveAccount, isAdmin, grantOperator,
     revokeOperator, sessionOwner, addSession, deleteSession, purgeExpiredLogin, linkedWallet, telegramLink, getCase, lockCase,
-    listCases, saveCase, getReport, listReports, saveReport, saveRevision, saveRecommendation, enqueueReview, claimReview,
+    listCases, saveCase, getReport, listReports, listProgramReports, attendanceCases, saveReport, saveRevision, saveRecommendation, enqueueReview, claimReview,
     finishReview, retryReview, pendingPayoutCases, claimPayout, payoutError, importPayoutContext, lockWallet, getRequest, saveRequest,
     importRequest, getSetting, setSetting, lockLegacyImport };
 }

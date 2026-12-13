@@ -55,8 +55,8 @@ PSH.uiState = PSH.uiState || {};
 
   PSH.comp.productCard = function (p) {
     const price = p.mixed ? `до ${p.maxDiscount} PSH <small>+ ₽ по чеку</small>` : `${num(p.price)} PSH`;
-    return `<a class="product-card${p.inStock ? '' : ' product-card--sold'}" href="#/catalog/${p.key}">
-      <img class="product-card__img" src="${p.img}" alt="" loading="lazy">
+    return `<a class="product-card${p.inStock ? '' : ' product-card--sold'}" href="${esc(p.href || '#/catalog/' + p.key)}">
+      ${p.img ? `<img class="product-card__img" src="${esc(p.img)}" alt="" loading="lazy">` : ''}
       <span class="product-card__title">${esc(p.title)}</span>
       <span class="product-card__price">${price}</span>
       <span>${p.inStock ? badge('outline', p.stockLabel) : badge('err', 'Закончился')}</span>

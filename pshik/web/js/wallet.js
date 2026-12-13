@@ -112,12 +112,16 @@ PSH.wallet = (function () {
     return signer.signMessage(message);
   }
 
-  /** Подписывает вызов контракта и отправляет в узел. Повтор той же подписи безопасен. */
-  async function send(fn, args) {
+  async function signCall(fn, args) {
     need();
     const nonce = await PSH.node.call('nonce', signer.address);
     const data = iface.encodeFunctionData(fn, args);
-    const raw = await signer.signTransaction({ to: contract, data, nonce, gasLimit: 3000000, gasPrice: 0, chainId: CHAIN_ID, type: 0 });
+    return signer.signTransaction({ to: contract, data, nonce, gasLimit: 3000000, gasPrice: 0, chainId: CHAIN_ID, type: 0 });
+  }
+
+  /** Подписывает вызов контракта и отправляет в узел. Повтор той же подписи безопасен. */
+  async function send(fn, args) {
+    const raw = await signCall(fn, args);
     storage(PENDING, raw);
     try {
       const receipt = await PSH.node.call('submit', raw);
@@ -162,5 +166,5 @@ PSH.wallet = (function () {
     signer = null;
   }
 
-  return { configure, address, has, profile, setProfile, prepare, restore, unlock, lock, unlocked, signMessage, send, resumePending, exportKeystore, forget };
+  return { configure, address, has, profile, setProfile, prepare, restore, unlock, lock, unlocked, signMessage, signCall, send, resumePending, exportKeystore, forget };
 })();

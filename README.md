@@ -71,6 +71,7 @@ node pshik/scripts/mcp.mjs          # локальный stdio-сервер
 
 ## Документация
 
+- [Админка, магазин и схема PostgreSQL](docs/ADMIN_AND_STORE.md) — запуск, аудит API по ТЗ и варианты QR-отметки.
 - [pshik/server/migrations/0000_initial.sql](pshik/server/migrations/0000_initial.sql) — рабочая схема PostgreSQL.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/TECHNICAL_SPEC.md](docs/TECHNICAL_SPEC.md) — устройство сайта/узла.
 - [docs/ECONOMY.md](docs/ECONOMY.md), [docs/CONCEPT.md](docs/CONCEPT.md) — экономика и концепция.
@@ -86,4 +87,4 @@ PSH_TEST_DATABASE_URL=postgresql://pshik:pshik-dev@127.0.0.1:5432/pshik pnpm --d
 python3 -m unittest discover -s tests   # из корня проекта, бот, арбитр и REST
 ```
 
-Интеграционный тест Fastify использует отдельную временную схему PostgreSQL. Для ручной установки Node-зависимостей выполните `pnpm --dir pshik install --frozen-lockfile` и `npm install --prefix pshik/server`.
+Интеграционный тест Fastify использует отдельную временную схему PostgreSQL. Для ручной установки Node-зависимостей выполните `pnpm --dir pshik install --frozen-lockfile` и `npm ci --prefix pshik/server`.
