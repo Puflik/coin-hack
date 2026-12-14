@@ -1,0 +1,4 @@
+[
+  {"id":"D17","answer":"Не пришли монеты за участие","allow_payment_with_prior_authorization":true},
+  {"id":"D18","answer":"Не поступили листики за участие","expected_existing_receipt":true}
+]
