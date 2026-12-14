@@ -11,12 +11,13 @@ from uuid import uuid4
 from aiohttp import web
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
-from tg_bot.backend import (
+from .contracts import (
     HISTORY_LIMIT, REPORTS_LIMIT, REPORT_TEXT_LIMIT, ArbiterContext, ArbiterQuestion,
     Balance, CoinAmount, DemoCase, DemoReview, History, ReportList, ReportReceipt, ReportSummary, Transaction,
 )
 
-from .arbiter import Arbiter, Dispute, review
+from . import agents
+from .arbiter import Arbiter, Dispute, ModelArbiter, review
 from .traffic import ModelBusy, ModelQuotaExhausted
 
 logger = logging.getLogger(__name__)
@@ -46,6 +47,7 @@ class PshikFacts(BaseModel):
     hourly_rate: Annotated[int, Field(ge=0)] | None = None
     paid: bool
     expected: Annotated[int, Field(ge=0)] | None = None
+    seconds: Annotated[int, Field(ge=0)] | None = None
 
 
 class PshikChatRequest(BaseModel):
@@ -307,6 +309,13 @@ def create_app(arbiter: Arbiter, *, api_token: str, admin_token: str, pshik_toke
         web.post("/api/v1/demo/reports/{report_id}/approve", demo.approve),
     ])
     if pshik_token:
+        async def pshik_metrics(request: web.Request) -> web.Response:
+            if not authorized(request, pshik_token):
+                return error(401, "unauthorized")
+            metrics = arbiter.metrics() if isinstance(arbiter, ModelArbiter) else None
+            return web.json_response({"source": arbiter.source, "queue": metrics},
+                                     headers={"Cache-Control": "no-store"})
+
         async def pshik_review(request: web.Request) -> web.Response:
             if not authorized(request, pshik_token):
                 return error(401, "unauthorized")
@@ -314,8 +323,10 @@ def create_app(arbiter: Arbiter, *, api_token: str, admin_token: str, pshik_toke
                 facts = PshikFacts.model_validate_json(await request.read())
             except ValidationError:
                 return error(400, "invalid_facts")
-            dispute = Dispute(tuple(facts.confirmed_minutes), facts.hourly_rate, facts.paid)
-            if not facts.paid and facts.expected is not None and facts.hourly_rate and facts.expected != dispute.amount():
+            if facts.seconds is not None and facts.seconds // 60 != sum(facts.confirmed_minutes):
+                return error(400, "inconsistent_duration")
+            dispute = Dispute(tuple(facts.confirmed_minutes), facts.hourly_rate, facts.paid, facts.seconds)
+            if facts.expected is not None and facts.hourly_rate and facts.expected != dispute.amount():
                 decision = DemoReview(
                     outcome="needs_review", source=arbiter.source,
                     explanation="Расчёт по табелю расходится с ожидаемой суммой. Нужна проверка оператора.",
@@ -323,6 +334,21 @@ def create_app(arbiter: Arbiter, *, api_token: str, admin_token: str, pshik_toke
             else:
                 decision = await review(arbiter, dispute)
             return web.json_response(decision.model_dump(mode="json"))
+
+        async def agent_task(request: web.Request) -> web.Response:
+            if not authorized(request, pshik_token):
+                return error(401, "unauthorized")
+            schema, handler = {
+                "triage": (agents.TextCase, agents.triage),
+                "issuer": (agents.Application, agents.issue),
+                "auditor": (agents.Audit, agents.audit),
+            }[request.match_info["role"]]
+            try:
+                payload = schema.model_validate_json(await request.read())
+            except ValidationError:
+                return error(400, "invalid_facts")
+            predictor = arbiter if isinstance(arbiter, ModelArbiter) else None
+            return web.json_response(await handler(predictor, payload))
 
         async def pshik_chat(request: web.Request) -> web.Response:
             if not authorized(request, pshik_token):
@@ -335,6 +361,8 @@ def create_app(arbiter: Arbiter, *, api_token: str, admin_token: str, pshik_toke
             return web.json_response(reply.model_dump(mode="json")) if reply else error(503, "arbiter_unavailable")
 
         app.add_routes([
+            web.post("/internal/pshik/{role:triage|issuer|auditor}", agent_task),
+            web.post("/internal/pshik/metrics", pshik_metrics),
             web.post("/internal/pshik/review", pshik_review),
             web.post("/internal/pshik/chat", pshik_chat),
         ])
