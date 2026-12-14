@@ -19,7 +19,8 @@ from arbiter_demo.arbiter import COMPLETIONS_URL, OAUTH_URL, OUT_OF_SCOPE, Decis
 from arbiter_demo.arbiter import CLOUDRU_COMPLETIONS_URL, CLOUDRU_DEFAULT_MODEL, CloudRuArbiter, LocalArbiter, review
 from arbiter_demo.traffic import ModelBusy, ModelQueue, ModelQuotaExhausted
 from test_handlers import RecordingSession
-from tg_bot.backend import ArbiterContext, ArbiterReply, HttpBackend, Transaction
+from tg_bot.backend import HttpBackend
+from arbiter_demo.contracts import ArbiterContext, ArbiterReply, Transaction
 from tg_bot.handlers import create_dispatcher
 
 BOT_HEADERS = {"Authorization": "Bearer test-bot"}
@@ -61,9 +62,9 @@ class ArbiterDemoTests(unittest.IsolatedAsyncioTestCase):
         await self.send("Помощь", user_id=user_id)
         return await self.send("Подать обращение", user_id=user_id)
 
-    async def post_report(self, key, *, user_id=101, chat_id=None, text="Пропущено начисление"):
+    async def post_report(self, key, *, user_id=101, chat_id=None, text="Пропущено начисление", **kwargs):
         headers = BOT_HEADERS | {"Idempotency-Key": key}
-        payload = {"telegram_user_id": user_id, "chat_id": user_id if chat_id is None else chat_id, "text": text}
+        payload = {"telegram_user_id": user_id, "chat_id": user_id if chat_id is None else chat_id, "text": text, **kwargs}
         async with self.http.post(self.server.make_url("/api/v1/reports"), headers=headers, json=payload) as res:
             return res.status, await res.json()
 
@@ -90,6 +91,80 @@ class ArbiterDemoTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.01)
 
         return await asyncio.wait_for(watch(), timeout=2)
+
+    async def wallet(self, path="balance", user_id=101):
+        async with self.http.get(
+            self.server.make_url("/api/v1/wallet/" + path),
+            headers=BOT_HEADERS, params={"telegram_user_id": user_id},
+        ) as res:
+            self.assertEqual(res.status, 200)
+            return await res.json()
+
+    async def chat(self, user_id=101, **kwargs):
+        data = {"telegram_user_id": user_id, "chat_id": user_id, "question": "За что начисление?", **kwargs}
+        async with self.http.post(
+            self.server.make_url("/api/v1/demo/arbiter/chat"), headers=BOT_HEADERS, json=data,
+        ) as res:
+            return res.status, await res.json(), res.headers
+
+    async def test_concurrent_operator_approval_pays_once(self):
+        self.assertEqual((await self.wallet())["amount"], 164)
+        self.assertEqual((await self.get_reports())[1]["items"], [])
+        ids = []
+        for key in ("first", "second"):
+            status, receipt = await self.post_report(key)
+            self.assertEqual(status, 201)
+            ids.append(receipt["report_id"])
+            report = await self.wait_for_review(ids[-1])
+            self.assertEqual(report["status"], "awaiting_approval")
+            self.assertEqual(report["demo_review"]["source"], "stub")
+        self.assertEqual((await self.approve(ids[0], headers=BOT_HEADERS))[0], 401)
+        self.assertEqual((await self.wallet())["amount"], 164)
+        attempts = await asyncio.gather(*(self.approve(report_id) for report_id in ids))
+        self.assertEqual(sorted(status for status, _ in attempts), [200, 409])
+        winner = next(body for status, body in attempts if status == 200)
+        self.assertEqual(winner["amount"], 21)
+        self.assertEqual(await self.approve(winner["report_id"]), (200, winner))
+        self.assertEqual((await self.wallet())["amount"], 185)
+        self.assertEqual(sum(tx["amount"] == 21 for tx in (await self.wallet("history"))["items"]), 1)
+        _, repeat = await self.post_report("repeat")
+        self.assertEqual((await self.wait_for_review(repeat["report_id"]))["status"], "already_paid")
+
+    async def test_chat_uses_only_the_requesting_wallet(self):
+        _, receipt = await self.post_report("reward")
+        await self.wait_for_review(receipt["report_id"])
+        self.assertEqual((await self.approve(receipt["report_id"]))[0], 200)
+        self.arbiter.chat = AsyncMock(return_value=ArbiterReply(
+            answer="Исправление.", context=ArbiterContext(topic="history"),
+        ))
+        self.assertEqual((await self.chat(chat_id=102))[0], 422)
+        self.arbiter.chat.assert_not_awaited()
+        status, reply, _ = await self.chat(context={"topic": "balance"})
+        self.assertEqual(status, 200)
+        self.assertEqual(reply["context"]["topic"], "history")
+        args = self.arbiter.chat.call_args.args
+        self.assertEqual(args[1], ArbiterContext(topic="balance"))
+        self.assertEqual(args[2], 185)
+        self.assertEqual(args[3][0].amount, 21)
+        await self.chat(102)
+        self.assertEqual(self.arbiter.chat.call_args.args[1:3], (None, 164))
+
+    async def test_unavailable_arbiter_keeps_wallet_access(self):
+        self.arbiter.chat = AsyncMock(return_value=None)
+        self.assertEqual((await self.chat())[0], 503)
+        self.assertEqual((await self.wallet())["amount"], 164)
+
+    async def test_model_limits_keep_reports_and_wallet_available(self):
+        self.arbiter.chat = AsyncMock(side_effect=[ModelBusy(7), ModelQuotaExhausted()])
+        status, _, headers = await self.chat()
+        self.assertEqual(status, 429)
+        self.assertEqual(headers["Retry-After"], "7")
+        self.assertEqual((await self.chat())[0], 402)
+        self.assertEqual((await self.wallet())["amount"], 164)
+        self.arbiter.recommend = AsyncMock(side_effect=ModelBusy(7))
+        status, receipt = await self.post_report("busy")
+        self.assertEqual(status, 201)
+        self.assertEqual((await self.wait_for_review(receipt["report_id"]))["status"], "needs_review")
 
     async def test_full_telegram_dispute_and_operator_approval(self):
         self.assertIn("Выберите действие", await self.send("/start"))

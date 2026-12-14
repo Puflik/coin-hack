@@ -37,7 +37,7 @@ async def check():
             return transport.sent[-1].text
 
         try:
-            assert "/link" in await send("Баланс", user_id=102)
+            assert "привязки Telegram пока отключены" in await send("Баланс", user_id=102)
             assert f"Баланс: {os.environ['PSH_TEST_BALANCE']}" in await send("Баланс")
             assert os.environ["PSH_TEST_TX"] in await send("История")
             reports = await send("Мои обращения")

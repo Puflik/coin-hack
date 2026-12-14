@@ -1,0 +1,148 @@
+import os
+import re
+import unittest
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from aiohttp.test_utils import TestClient, TestServer
+from yarl import URL
+
+from tg_bot.__main__ import Settings, StartupError
+from tg_bot.backend import BackendUnavailable, LinkRejected
+
+try:
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+except ImportError:
+    jwt = None
+
+ORIGIN = "https://pshik.example"
+SESSION = "a" * 64
+HEADERS = {"Origin": ORIGIN}
+
+
+class LoginConfiguration(unittest.TestCase):
+    def test_explicit_opt_in_and_no_secrets_in_repr(self):
+        env = dict(TELEGRAM_BOT_TOKEN="token", HACK_COIN_BACKEND="pshik", HACK_COIN_API_TOKEN="k"*32,
+                   HACK_COIN_API_URL="http://127.0.0.1:4184")
+        with patch.dict(os.environ, env, clear=True):
+            self.assertFalse(Settings.from_env().login_origin)
+            os.environ["TELEGRAM_LOGIN_SECRET"] = "private-value"
+            for value in ["", "http://example.org", ORIGIN + "/wallet", ORIGIN + "?x=y", "https://user@ph.org"]:
+                os.environ["PSH_TELEGRAM_ORIGIN"] = value
+                with self.assertRaises(StartupError):
+                    Settings.from_env()
+            os.environ["PSH_TELEGRAM_ORIGIN"] = ORIGIN
+            for value in ["", "k"*32, "short"]:
+                os.environ["PSH_TELEGRAM_LINK_TOKEN"] = value
+                with self.assertRaises(StartupError):
+                    Settings.from_env()
+            os.environ["PSH_TELEGRAM_LINK_TOKEN"] = "l"*32
+            settings = Settings.from_env()
+            self.assertNotIn("l"*32, repr(settings))
+            self.assertEqual(settings.login_origin, ORIGIN)
+            self.assertNotIn("private-value", repr(settings))
+            os.environ["HACK_COIN_BACKEND"] = "stub"
+            with self.assertRaises(StartupError):
+                Settings.from_env()
+
+
+@unittest.skipUnless(jwt, "Install tg_bot/requirements-login.txt to test Telegram Login")
+class LoginFlow(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        from tg_bot.login import create_login_app
+        from tg_bot.oidc import Identity
+        self.link = AsyncMock()
+        self.welcome = AsyncMock(return_value=True)
+        self.provider = MagicMock()
+        self.provider.begin.side_effect = lambda state, notify: (
+            URL("https://oauth.telegram.org/auth").with_query(state=state), "verifier")
+        self.provider.exchange = AsyncMock(return_value=Identity(101, "<script>", True))
+        app = create_login_app(ORIGIN, self.provider, self.link, self.welcome, "pshik_test_bot")
+        self.client = TestClient(TestServer(app))
+        await self.client.start_server()
+        self.addAsyncCleanup(self.client.close)
+
+    async def start(self, notify=True):
+        response = await self.client.post("/telegram/start", headers=HEADERS, allow_redirects=False,
+                                          cookies={"pshik_session": SESSION}, data={"notify": "yes" if notify else ""})
+        self.assertEqual(response.status, 303)
+        self.flow = {k: v.value for k,v in response.cookies.items()}
+        cookie, = response.cookies.values()
+        self.assertTrue(cookie["secure"] and cookie["httponly"])
+        self.assertEqual(cookie["samesite"], "Lax")
+        self.state = URL(response.headers["Location"]).query["state"]
+
+    async def callback(self, **args):
+        return await self.client.get("/telegram/callback", cookies=self.flow,
+                                     params={"code": "private", "state": self.state, **args})
+
+    async def ticket(self, notify=True):
+        await self.start(notify)
+        # No Strict wallet cookie on the cross-site callback.
+        response = await self.callback()
+        html = await response.text()
+        self.assertEqual(response.status, 200)
+        self.assertIn("&lt;script&gt;", html)
+        self.assertNotIn("private", html)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.link.assert_not_awaited()
+        return re.search('name="ticket" value="([^"]+)"', html)[1]
+
+    async def finish(self, ticket, session=SESSION, origin=ORIGIN):
+        return await self.client.post("/telegram/confirm", cookies={**self.flow, "pshik_session": session},
+                                      headers={"Origin": origin}, data={"ticket":ticket, "telegram_user_id": "999"})
+
+    async def test_complete_once_even_when_callback_or_confirmation_is_replayed(self):
+        ticket = await self.ticket()
+        self.assertEqual((await self.callback()).status, 400)
+        self.assertEqual((await self.finish(ticket, origin="https://other.example")).status, 400)
+        self.assertIn("отправил", await (await self.finish(ticket)).text())
+        self.assertEqual((await self.finish(ticket)).status, 400)
+        self.provider.exchange.assert_awaited_once_with("private", "verifier", True)
+        self.link.assert_awaited_once_with(SESSION, 101)
+        self.welcome.assert_awaited_once_with(101)
+
+    async def test_no_permission_no_delivery(self):
+        text = await (await self.finish(await self.ticket(False))).text()
+        self.assertIn("Открыть бота", text)
+        self.assertIn("Telegram подключён", text)
+        self.welcome.assert_not_awaited()
+        self.link.assert_awaited_once()
+
+    async def test_failed_delivery_does_not_repeat_binding(self):
+        self.welcome.side_effect = TimeoutError
+        text = await (await self.finish(await self.ticket())).text()
+        self.assertIn("Telegram подключён", text)
+        self.assertIn("https://t.me/pshik_test_bot", text)
+        self.link.assert_awaited_once()
+
+    async def test_invalid_state_cancel_missing_browser_and_wrong_session(self):
+        self.assertEqual((await self.client.post("/telegram/start", headers=HEADERS)).status, 400)
+        await self.start()
+        self.assertEqual((await self.callback(state="other")).status, 400)
+        self.assertEqual((await self.client.get("/telegram/callback", params={"state":self.state,"code":"x"})).status, 400)
+        self.assertEqual((await self.callback(error="access_denied")).status, 400)
+        self.assertEqual((await self.callback()).status, 400)
+        self.provider.exchange.assert_not_awaited()
+        ticket = await self.ticket()
+        self.assertEqual((await self.finish(ticket, session="b"*64)).status, 400)
+        self.link.assert_not_awaited()
+        self.welcome.assert_not_awaited()
+
+    async def test_expiry_duplicate_and_backend_failure(self):
+        with patch("tg_bot.login.TTL", 0):
+            await self.start()
+            self.assertEqual((await self.callback()).status, 400)
+        for error, status in [(LinkRejected(already_linked=True),409), (BackendUnavailable(),502)]:
+            self.link.reset_mock()
+            self.link.side_effect = error
+            self.assertEqual((await self.finish(await self.ticket())).status, status)
+            self.welcome.assert_not_awaited()
+
+    async def test_issuer_failure_never_commits_or_reflects_secrets(self):
+        await self.start()
+        self.provider.exchange.side_effect = ValueError("private")
+        response = await self.callback()
+        self.assertEqual(response.status, 502)
+        self.assertNotIn("private", await response.text())
+        self.link.assert_not_awaited()

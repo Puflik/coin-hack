@@ -1,0 +1,51 @@
+# Optional role tools for an isolated Fastify stand. Use together with compose.yaml.
+# Do not race the legacy review worker. The old demo chat also shares this setting.
+x-worker: &worker
+  profiles: [agent-workers]
+  build: .
+  init: true
+  stop_grace_period: 35s
+  depends_on:
+    pshik:
+      condition: service_healthy
+
+services:
+  pshik:
+    environment:
+      PSH_ARBITER_URL: ""
+      PSH_ARBITER_MCP_TOKEN: ${PSH_ARBITER_MCP_TOKEN:-}
+      PSH_ISSUER_TOKEN: ${PSH_ISSUER_TOKEN:-}
+      PSH_AUDITOR_TOKEN: ${PSH_AUDITOR_TOKEN:-}
+      PSH_REVIEWERS: ${PSH_REVIEWERS:-}
+      PSH_TELEGRAM_LINK_TOKEN: ${PSH_TELEGRAM_LINK_TOKEN:-}
+      PSH_PUBLIC_ORIGIN: ${PSH_PUBLIC_ORIGIN:-http://127.0.0.1:${PSHIK_HOST_PORT:-4184}}
+  agent-mcp:
+    profiles: [agent-mcp]
+    build: ./pshik
+    init: true
+    command: ["node", "scripts/agents/mcp.mjs"]
+    environment:
+      HACK_COIN_API_URL: http://pshik:4184
+      PSH_MCP_ROLE: ${PSH_MCP_ROLE:-arbiter}
+      PSH_MCP_TOKEN: ${PSH_MCP_TOKEN:-}
+    depends_on:
+      pshik:
+        condition: service_healthy
+  agent-arbiter:
+    <<: *worker
+    command: ["python", "-m", "arbiter_demo.fastify", "arbiter", "--interval", "15", "--apply"]
+    environment:
+      HACK_COIN_API_URL: http://pshik:4184
+      PSH_MCP_TOKEN: ${PSH_ARBITER_MCP_TOKEN:-}
+  agent-issuer:
+    <<: *worker
+    command: ["python", "-m", "arbiter_demo.fastify", "issuer", "--interval", "15", "--apply"]
+    environment:
+      HACK_COIN_API_URL: http://pshik:4184
+      PSH_MCP_TOKEN: ${PSH_ISSUER_TOKEN:-}
+  agent-auditor:
+    <<: *worker
+    command: ["python", "-m", "arbiter_demo.fastify", "auditor", "--interval", "120", "--apply"]
+    environment:
+      HACK_COIN_API_URL: http://pshik:4184
+      PSH_MCP_TOKEN: ${PSH_AUDITOR_TOKEN:-}
