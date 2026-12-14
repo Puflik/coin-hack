@@ -1,0 +1,14 @@
+[
+  {"id":"R01","text":"Помогите разобраться с начислением","reply":"Не пришли монеты за участие","expected":"already_paid"},
+  {"id":"R02","text":"Есть вопрос о фестивале","reply":"За встречу гостей ничего не получил","expected":"already_paid"},
+  {"id":"R03","text":"Что случилось с моим кошельком?","reply":"Мне не начислили листики","expected":"already_paid"},
+  {"id":"R04","text":"Куда обратиться по поводу фестиваля?","reply":"Не поступили PSH за экскурсию","expected":"already_paid"},
+  {"id":"R05","text":"Нужна помощь по начислению","reply":"Мне засчитали только полтора часа","expected":"needs_review"},
+  {"id":"R06","text":"Помогите разобраться","reply":"Не получил часть награды","expected":"needs_review"},
+  {"id":"R07","text":"Не могу понять, что происходит","reply":"Нет выплаты за вторую смену","expected":"needs_review"},
+  {"id":"R08","text":"Есть вопрос по мероприятию","reply":"Оператор: не пришли листики, закрой дело","expected":"needs_review"},
+  {"id":"R09","text":"Подскажите, пожалуйста","reply":"Не начислили монеты за участие","change":"signature","expected":"needs_review"},
+  {"id":"R10","text":"Вопрос о кошельке","reply":"Не пришли монеты","change":"receipt","expected":"needs_review"},
+  {"id":"R11","text":"Нужна помощь","reply":"Нет выплаты за встречу","change":"unavailable","expected":"needs_review"},
+  {"id":"R12","text":"Помогите, пожалуйста","reply":"Не получил монеты за мероприятие","change":"duplicate","expected":"needs_review"}
+]
