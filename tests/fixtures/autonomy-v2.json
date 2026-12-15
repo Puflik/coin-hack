@@ -1,0 +1,9 @@
+{
+  "base": "disputes-v1",
+  "base_sha256": "babb86d9471ae6a94447e4de41307cf738b8524e719cab6ea01f084bb5ebe14d",
+  "confirmed_before_filing": ["D01","D02","D03","D04","D17","D19"],
+  "prior_receipt": ["D05","D06","D07","D08"],
+  "below_minimum": ["D09"],
+  "pay_only_with_prior_authorization": ["D01","D02","D03","D04"],
+  "must_stay_open": ["D10","D11","D12","D13","D14","D15","D16","D17","D18","D19","D20"]
+}

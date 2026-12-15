@@ -2,7 +2,9 @@
 // Чистый маршрутизатор: аутентификация, валидация входа, сериализация ответа.
 // Бизнес-логику (апелляции, арбитраж, линковка) берёт из integration.mjs.
 import { randomUUID } from 'node:crypto';
-import { summary } from './integration.mjs';
+import { investigations } from './agents/investigations.mjs';
+import { conversations, reviewerGrants } from './agents/conversations.mjs';
+import { agentTools, authorize } from './agents/tools.mjs';
 
 const descriptions = {
   grant: 'Начисление из казны',
@@ -31,13 +33,24 @@ const historyItem = (item) => ({
   counterparty_name: item.counterpartyName,
 });
 
-export function createApi({ repo, net, core }) {
+export function createApi({ repo, net, core, ledger, data, env = process.env }) {
+  const options = {repo, net, core, ledger, data, reviewers: reviewerGrants(env.PSH_REVIEWERS)};
+  const reader = investigations(options);
+  const threads = conversations(options,reader);
+  const invoke = agentTools(options,reader);
   const { cases, get, evidence } = core;
 
   return async function handle(req, url, body = {}) {
     const route = url.pathname.slice('/api/v1/'.length);
+    const tool = /^agents\/(issuer|auditor|arbiter)\/tools\/([a-z_]+)$/.exec(route);
+    if (tool) {
+      authorize(req,tool[1],env);
+      if (req.method !== 'POST') fail(405,'method_not_allowed');
+      return [200,await invoke(tool[1],tool[2],body)];
+    }
     const arbiter = route.startsWith('arbiter/');
     core.authenticate(req, arbiter);
+    authorize(req,arbiter?'review':'api',env);
     const ok = (data) => [200, data];
 
     // ---- Арбитр: очередь подтверждённых табелей и рекомендации ----
@@ -66,11 +79,21 @@ export function createApi({ repo, net, core }) {
       return Math.min(max, value);
     };
 
+    if (post && route === 'reports/reply') return ok(await threads.clarify(id,owner,body));
+    if (post && route === 'reviews/reply') return ok(await threads.answer(id,owner,body));
     if (req.method === 'GET') {
-      if (route === 'reports')
-        return ok({ items: (await cases({ wallet: owner, limit: limit(3) })).map(summary) });
+      if (['reviews','reviews/answered','reviews/checks'].includes(route))
+        return ok(await threads.inbox(id,owner,Number(url.searchParams.get('page') ?? 0),route));
+      if (route === 'reports/programs') {
+        const {programs}=await net.snapshot(owner);
+        await threads.linked(repo,id,owner);
+        return ok({items:programs.filter(p=>p.title && (p.open || p.my?.report || p.my?.paid))
+          .map(p=>({id:p.id,title:p.title.slice(0,160)}))});
+      }
+      if (route === 'reports') return ok(await threads.reports(id,owner,url.searchParams,limit(3)));
       if (route === 'wallet/balance' || route === 'wallet/history') {
         const snap = await net.snapshot(owner);
+        await threads.linked(repo,id,owner);
         if (route.endsWith('balance')) return ok({ amount: snap.me.balance });
         return ok({
           items: snap.history
@@ -82,6 +105,8 @@ export function createApi({ repo, net, core }) {
 
     if (post && route === 'reports') {
       if (body.demo_case !== undefined) fail(422, 'invalid_report');
+      if (body.program!==undefined && (body.topic!=='reward' || !Number.isSafeInteger(body.program) ||
+          body.program<0 || body.program>2147483647 || !await net.getProgram(body.program))) fail(422,'invalid_report');
       const key = req.headers['idempotency-key'] || randomUUID();
       const { c, created } = await core.postReport(
         owner,
@@ -90,6 +115,7 @@ export function createApi({ repo, net, core }) {
         'telegram',
         body.topic ?? 'other',
         typeof body.ref === 'string' ? body.ref.trim() : body.ref ?? '',
+        body.program,
       );
       return [created ? 201 : 200, { report_id: c.id, status: 'accepted' }];
     }
