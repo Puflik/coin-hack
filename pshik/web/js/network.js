@@ -59,7 +59,7 @@
     const council = keys.slice(0, 4);
     const organizer = keys[4];
     const partner = keys[5];
-    const peers = keys.slice(6, 8);
+    const peers = keys.slice(6, 6 + seed.peers.length);
     const address = ethers.getCreateAddress({ from: council[0].address, nonce: 0 });
     const codeHash = ethers.keccak256(artifact.bytecode);
     const ZERO = ethers.ZeroHash;
@@ -335,15 +335,17 @@
       const key = 'profile:' + lower(a);
       const existing = await store.get(key);
       let memberId = await one('memberId', [a]);
-      const total = 6;
+      const total = seed.welcome > 0 ? 6 : 3;
       let done = 0;
       const step = { next: () => ({ done: ++done, total }) };
       if (memberId === ZERO) {
         memberId = ethers.hexlify(ethers.randomBytes(32));
         await decide(KIND.Admit, a, memberId, 0, 'Совет рассматривает допуск', step);
       } else done += 3;
-      const granted = await logs('Flow', [pad(a), ethers.zeroPadValue('0x01', 32)]);
-      if (!granted.length) await decide(KIND.Grant, a, ZERO, seed.welcome, `Казна: приветственные ${seed.welcome} PSH`, step);
+      if (seed.welcome > 0) {
+        const granted = await logs('Flow', [pad(a), ethers.zeroPadValue('0x01', 32)]);
+        if (!granted.length) await decide(KIND.Grant, a, ZERO, seed.welcome, `Казна: приветственные ${seed.welcome} PSH`, step);
+      }
       const profile = { name, group: group || (existing && existing.group) || '', memberId, joinedAt: (existing && existing.joinedAt) || (await chainNow()) };
       await store.set(key, profile);
       labelMap = null;

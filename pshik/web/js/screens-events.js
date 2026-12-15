@@ -53,7 +53,7 @@ PSH.uiState = PSH.uiState || {};
             <img src="assets/mascot/st-coins.webp" alt="" style="width:72px">
             <div class="grow">
               <h3>Как считаются листики</h3>
-              <p class="muted small">6 PSH за час участия, 10 — волонтёру, 14 — ведущему. Минимум 30 минут за программу, до 6 часов в день, округление один раз в конце.</p>
+              <p class="muted small">Ставку для каждой роли указывает организатор. Минимум 30 минут за программу, до 6 часов в день, округление один раз в конце.</p>
             </div>
             <a class="btn btn--soft btn--sm" href="#/events/school">Пример расчёта</a>
           </div>

@@ -12,7 +12,7 @@ import {ethers} from 'ethers';
 import {compile} from '../scripts/compile.mjs';
 
 const require = createRequire(import.meta.url);
-const seed = require('../web/js/seed.js');
+const seed = require('../scripts/demo-seed.cjs');
 const attendance = require('../web/js/attendance.js');
 const PSHNetwork = require('../web/js/network.js');
 

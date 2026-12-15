@@ -1,4 +1,4 @@
-import seed from '../../web/js/seed.js';
+import seed from '../demo-seed.cjs';
 
 // The initial programs have no publication rows in PostgreSQL. A user-created
 // event must have both a completed publication and a matching on-chain reserve.

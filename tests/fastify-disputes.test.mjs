@@ -9,7 +9,7 @@ import { makeFixture } from './dispute-fixture.mjs';
 import { createApi } from '../pshik/scripts/api.mjs';
 import { integration } from '../pshik/scripts/integration.mjs';
 import { isReceiptClaim } from '../pshik/scripts/agents/intent.mjs';
-import seed from '../pshik/web/js/seed.js';
+import seed from '../pshik/scripts/demo-seed.cjs';
 
 const {ethers}=createRequire(new URL('../pshik/package.json',import.meta.url))('ethers');
 const database=process.env.PSH_TEST_DATABASE_URL;

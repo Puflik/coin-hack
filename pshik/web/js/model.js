@@ -94,8 +94,9 @@ PSH.model = (function () {
   }
 
   function program(id) {
-    const title = snap()?.programs[id]?.title || `Программа №${id}`;
-    return seed.programs[id] || { title, short: title };
+    const chain = snap()?.programs[id];
+    const title = chain?.title || `Программа №${id}`;
+    return seed.programs[id] || { ...chain, title, short: title };
   }
 
   /** Описание строки истории по событию Flow. */

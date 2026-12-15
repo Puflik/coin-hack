@@ -27,7 +27,8 @@ const data = path.resolve(process.env.PSH_LOCAL_DATA || path.join(process.env.LO
 const port = Number(process.env.PORT || 4184);
 const origin = process.env.PSH_PUBLIC_ORIGIN || 'http://127.0.0.1:' + port;
 const listenHost = process.env.PSH_LISTEN || '127.0.0.1';
-const seed = require('../web/js/seed.js');
+const demoSeed = process.env.PSH_DEMO_SEED === '1';
+const seed = demoSeed ? require('../scripts/demo-seed.cjs') : require('../web/js/seed.js');
 const attendance = require('../web/js/attendance.js');
 const artifact = await compile();
 const db = await connectDb();
@@ -45,6 +46,13 @@ try {
   const ledger = path.join(data, 'ledger');
   const hasLedger = fs.existsSync(ledger) && fs.readdirSync(ledger).length > 0;
   if (legacy?.meta && !hasLedger) throw Error('Для импорта kv.json нужен соответствующий каталог ledger');
+  const storedMode = await repo.getSetting('network_mode');
+  const mode = demoSeed ? 'demo' : 'clean';
+  const hasSavedChain = hasIdentity || hasLedger || Boolean(legacy?.meta);
+  if ((storedMode && storedMode !== mode) || (!storedMode && hasSavedChain && !demoSeed)) {
+    throw Error('Выберите исходный режим сети или запустите чистый стенд с отдельной базой и каталогом Ganache.');
+  }
+  await repo.setSetting('network_mode', mode);
   const config = loadChainIdentity(data, legacy, artifact);
   await importLegacy(repo, legacy);
   const chainMeta = await repo.getSetting('meta');

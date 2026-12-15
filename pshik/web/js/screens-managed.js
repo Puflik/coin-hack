@@ -52,6 +52,29 @@
     title: product.title, img: product.photo_url, price: product.price_psh,
     inStock: product.stock > 0, stockLabel: `В наличии ${product.stock}`,
   });
+  const eventCard = (event) => `<article class="card">
+    ${photo(event.photo_url)}<h3><a href="#/managed-events/${esc(event.id)}">${esc(event.title)}</a></h3>
+    <p>${date(event.starts_at)} · ${esc(event.location)}</p>
+    ${event.chain_program_id == null ? '' : '<p class="small">С наградой PSH</p>'}</article>`;
+
+  PSH.screens.home.mount = (root) => {
+    const mountCards = async (selector, path, render, empty) => {
+      const target = root.querySelector(selector);
+      try {
+        const cards = render(await api(path));
+        if (target.isConnected) target.innerHTML = cards || `<p class="muted">${empty}</p>`;
+      } catch (error) {
+        if (target.isConnected) setError(target, error);
+      }
+    };
+    void mountCards('[data-home-events]', '/events', (events) => events
+      .filter((event) => Date.parse(event.ends_at) > Date.now())
+      .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at))
+      .slice(0, 3).map(eventCard).join(''), 'Предстоящих событий пока нет.');
+    void mountCards('[data-home-products]', '/products', (products) => products
+      .filter((product) => product.stock > 0).slice(0, 4).map(productCard).join(''), 'Товаров пока нет.');
+  };
+
   const orderItems = (items) => `<div class="kv">${items.map((item) => `<div class="kv-row">
     <dt>${esc(item.title)} × ${item.quantity}<br><small>${esc(item.pickup_location)}${item.pickup_details ? ' · ' + esc(item.pickup_details) : ''}</small></dt>
     <dd>${formatMoney(item.unit_price_psh * item.quantity)}</dd></div>`).join('')}</div>`;
@@ -80,11 +103,7 @@
       load(root, () => api('/products'), (products) => {
         const filters = Object.entries({ '': 'Все', ...categories }).map(([id, label]) => `<button class="chip
           ${selectedCategory === id ? 'chip--active' : ''}" aria-pressed="${selectedCategory === id}" data-action="shop-category" data-category="${id}">${label}</button>`).join('');
-        const categoryOrder = Object.keys(categories);
-        const catalog = products.filter((p) => !selectedCategory || p.category === selectedCategory).map(productCard);
-        const demo = PSH.model.items().filter((p) => !p.hidden && (!selectedCategory || categoryOrder[p.sector] === selectedCategory))
-          .map(PSH.comp.productCard);
-        const cards = [...catalog, ...demo];
+        const cards = products.filter((p) => !selectedCategory || p.category === selectedCategory).map(productCard);
         return `<div class="chips mb-3" role="group" aria-label="Категории">${filters}</div>
           ${cards.length ? `<div class="product-grid">${cards.join('')}</div>` : '<p class="card">Товаров в этой категории пока нет.</p>'}`;
       });
@@ -248,10 +267,7 @@
         if (filter === 'week') return Date.parse(event.starts_at) < now + 7 * 86400 * 1000 && Date.parse(event.ends_at) > now;
         return true;
       });
-      if (target.isConnected && events.length) target.innerHTML = `<div class="masonry mt-4 mb-4">${events.map((event) => `<article class="card">
-        ${photo(event.photo_url)}<h3><a href="#/managed-events/${event.id}">${esc(event.title)}</a></h3>
-        <p>${date(event.starts_at)} · ${esc(event.location)}</p>
-        ${event.chain_program_id == null ? '' : '<p class="small">С наградой PSH</p>'}</article>`).join('')}</div>`;
+      if (target.isConnected && events.length) target.innerHTML = `<div class="masonry mt-4 mb-4">${events.map(eventCard).join('')}</div>`;
       if (target.isConnected && events.length) target.parentElement.querySelector('[data-legacy-events-empty]')?.remove();
     } catch (error) { if (target.isConnected) setError(target, error); }
   };

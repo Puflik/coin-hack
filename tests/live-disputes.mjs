@@ -8,7 +8,7 @@ import { connectDb } from '../pshik/server/db.mjs';
 import { buildHttp } from '../pshik/server/http.mjs';
 import { integration } from '../pshik/scripts/integration.mjs';
 import { requiresReview, disputeQuestion } from '../pshik/scripts/agents/intent.mjs';
-import seed from '../pshik/web/js/seed.js';
+import seed from '../pshik/scripts/demo-seed.cjs';
 
 const {ethers}=createRequire(new URL('../pshik/package.json',import.meta.url))('ethers');
 const load=async file=>JSON.parse(await readFile(new URL('./fixtures/'+file+'.json',import.meta.url),'utf8'));

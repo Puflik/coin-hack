@@ -21,7 +21,7 @@ test('два аккаунта, перевод, арбитраж и сверка 
   let child;
   async function start(){
     child=fork('scripts/local.mjs',{silent:true,env:{...process.env,PORT:String(port),PSH_LOCAL_DATA:dir,DATABASE_URL:database,
-      PSH_DB_SCHEMA:schema,HACK_COIN_API_TOKEN:botKey,PSH_ARBITER_TOKEN:reviewKey,PSH_ARBITER_URL:process.env.PSH_TEST_ARBITER_URL || ''}});
+      PSH_DB_SCHEMA:schema,PSH_DEMO_SEED:"1",HACK_COIN_API_TOKEN:botKey,PSH_ARBITER_TOKEN:reviewKey,PSH_ARBITER_URL:process.env.PSH_TEST_ARBITER_URL || ''}});
     await new Promise((ok,fail)=>{
       const timeout=setTimeout(()=>fail(Error('Истёк срок запуска')),60000);
       child.once('exit',code=>{clearTimeout(timeout);fail(Error('Сервер завершился: '+code));});

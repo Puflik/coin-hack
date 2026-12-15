@@ -1,6 +1,6 @@
 // Test data only. No signing key, wallet or network endpoint comes from a chat.
 import { createRequire } from 'node:module';
-import seed from '../pshik/web/js/seed.js';
+import seed from '../pshik/scripts/demo-seed.cjs';
 
 const {ethers}=createRequire(new URL('../pshik/package.json',import.meta.url))('ethers');
 

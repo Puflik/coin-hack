@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { ethers } from 'ethers';
 import network from '../web/js/network.js';
 import attendance from '../web/js/attendance.js';
-import seed from '../web/js/seed.js';
+import seed from '../scripts/demo-seed.cjs';
 import { compile } from '../scripts/compile.mjs';
 import { integration } from '../scripts/integration.mjs';
 import { agentLedger } from '../scripts/agents/ledger.mjs';
