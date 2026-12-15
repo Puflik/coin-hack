@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="same-origin">
+  <title>Администрирование · Пшик</title>
+  <link rel="stylesheet" href="/admin/admin.css">
+  <script src="/admin/admin.js" defer></script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="/">Пшик</a>
+    <a href="/docs/">Swagger</a>
+    <button id="logout" type="button" hidden>Выйти</button>
+  </header>
+  <main>
+    <h1>Кабинет администратора</h1>
+    <p id="feedback" role="status" aria-live="polite"></p>
+    <form id="login" hidden>
+      <label>Логин<input name="login" required autocomplete="username"></label>
+      <label>Пароль<input name="password" type="password" required autocomplete="current-password"></label>
+      <button>Войти</button>
+    </form>
+    <form id="activate" hidden>
+      <h2>Активация приглашения</h2>
+      <label>Логин<input name="login" readonly required autocomplete="username"></label>
+      <label>Задайте пароль<input name="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password"></label>
+      <button>Активировать</button>
+    </form>
+    <nav id="sections" aria-label="Разделы кабинета" hidden>
+      <button type="button" data-section="overview">Обзор</button>
+      <button type="button" data-section="events">Мероприятия</button>
+      <button type="button" data-section="products">Товары</button>
+      <button type="button" data-section="orders">Заказы</button>
+      <button type="button" data-section="attendance">Табели</button>
+      <button type="button" data-section="cases">Обращения</button>
+      <button type="button" data-section="network">Участники, казна и сеть</button>
+      <button type="button" data-section="transactions">Журнал операций</button>
+      <button type="button" data-section="explorer">Обозреватель блоков</button>
+      <button type="button" data-section="accounts" hidden>Администраторы</button>
+    </nav>
+    <section id="section" aria-label="Содержимое раздела"></section>
+  </main>
+  <template id="event-form">
+    <form>
+      <label>Название<input name="title" required maxlength="160"></label>
+      <label>Фото<input name="photo_url" placeholder="https://… или /assets/…"></label>
+      <label>Описание<textarea name="description" rows="3" maxlength="6000"></textarea></label>
+      <div class="grid">
+        <label>Место<input name="location" required maxlength="240"></label>
+        <label>Организатор<input name="organizer" required maxlength="160"></label>
+        <label>Начало<input name="starts_at" type="datetime-local" required></label>
+        <label>Окончание<input name="ends_at" type="datetime-local" required></label>
+        <label>Лимит бюджета, PSH (0 — авторасчёт)<input name="budget_psh" type="number" min="0" max="1000000000" value="0" required></label>
+        <label>Статус<select name="status"><option value="draft">Черновик</option><option value="published">Опубликовано</option><option value="closed">Запись закрыта</option></select></label>
+      </div>
+      <label>Правила участия и начисления<textarea name="rules" rows="3" maxlength="6000"></textarea></label>
+      <fieldset><legend>Роли</legend><div data-roles></div><button type="button" data-add-role>Добавить роль</button></fieldset>
+      <div class="actions"><button>Сохранить</button><button type="button" data-cancel>Отмена</button></div>
+    </form>
+  </template>
+  <template id="product-form">
+    <form>
+      <label>Название<input name="title" required maxlength="160"></label>
+      <label>Фото<input name="photo_url" placeholder="https://… или /assets/…"></label>
+      <label>Описание<textarea name="description" rows="3" maxlength="6000"></textarea></label>
+      <div class="grid">
+        <label>Категория<select name="category"><option value="canteen">Столовая</option><option value="shops">Магазины</option><option value="services">Клубы и услуги</option></select></label>
+        <label>Цена, PSH<input name="price_psh" type="number" min="1" max="1000000" required></label>
+        <label>Начальный остаток<input name="stock" type="number" min="0" max="1000000" value="0" required></label>
+        <label>Статус<select name="status"><option value="active">В каталоге</option><option value="draft">Черновик</option></select></label>
+        <label>Место выдачи<input name="pickup_location" required maxlength="240"></label>
+        <label>Время и условия выдачи<input name="pickup_details" maxlength="500"></label>
+      </div>
+      <div class="actions"><button>Сохранить</button><button type="button" data-cancel>Отмена</button></div>
+    </form>
+  </template>
+</body>
+</html>

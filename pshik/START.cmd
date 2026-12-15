@@ -12,6 +12,11 @@ if not exist "node_modules\ganache\package.json" (
   )
   if errorlevel 1 (pause & exit /b 1)
 )
+if not exist "server\node_modules\fastify\package.json" (
+  call npm install --prefix server --no-audit --no-fund
+  if errorlevel 1 (pause & exit /b 1)
+)
+if not defined DATABASE_URL set "DATABASE_URL=postgresql://pshik:pshik-dev@127.0.0.1:5432/pshik"
 node scripts\build.mjs
 if errorlevel 1 (pause & exit /b 1)
 node scripts\local.mjs

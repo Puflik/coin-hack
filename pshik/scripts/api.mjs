@@ -7,6 +7,7 @@ import { summary } from './integration.mjs';
 const descriptions = {
   grant: 'Начисление из казны',
   transfer: 'Перевод PSH',
+  'order-payment': 'Оплата заказа',
   reward: 'Награда за участие',
   order: 'Оплата заказа',
   'order-refund': 'Возврат за заказ',
@@ -30,7 +31,7 @@ const historyItem = (item) => ({
   counterparty_name: item.counterpartyName,
 });
 
-export function createApi({ store, net, core }) {
+export function createApi({ repo, net, core }) {
   const { cases, get, evidence } = core;
 
   return async function handle(req, url, body = {}) {
@@ -42,22 +43,22 @@ export function createApi({ store, net, core }) {
     // ---- Арбитр: очередь подтверждённых табелей и рекомендации ----
     if (arbiter) {
       if (route === 'arbiter/cases' && req.method === 'GET')
-        return ok({ items: cases().filter((c) => c.evidence && c.status === 'in_review').map(evidence) });
+        return ok({ items: (await cases({ queue: true })).map(evidence) });
       const m = /^arbiter\/cases\/([\w.-]+)(\/recommendation)?$/.exec(route);
       if (!m) fail(404, 'not_found');
-      const c = get(m[1]);
+      const c = await get(m[1]);
       if (!c.evidence) fail(409, 'attendance_required');
       if (!m[2] && req.method === 'GET') return ok(evidence(c));
       if (!m[2] || req.method !== 'POST') fail(405, 'method_not_allowed');
-      return ok(core.recordRecommendation(c, body));
+      return ok(await core.recordRecommendation(c.id, body));
     }
 
     // ---- Бот/кошелёк ----
     const post = req.method === 'POST';
     const id = post ? body.telegram_user_id : Number(url.searchParams.get('telegram_user_id'));
     if (!validId(id) || (post && body.chat_id !== id)) fail(422, 'invalid_report');
-    if (post && route === 'links') return ok(core.redeem(id, body.code));
-    const owner = store.get('linked:' + id);
+    if (post && route === 'links') fail(503, 'telegram_link_unavailable');
+    const owner = await repo.linkedWallet(id);
     if (!owner) fail(404, 'wallet_not_found');
     const limit = (max) => {
       const value = Number(url.searchParams.get('limit') ?? max);
@@ -67,7 +68,7 @@ export function createApi({ store, net, core }) {
 
     if (req.method === 'GET') {
       if (route === 'reports')
-        return ok({ items: cases().filter((c) => c.address === owner).slice(0, limit(3)).map(summary) });
+        return ok({ items: (await cases({ wallet: owner, limit: limit(3) })).map(summary) });
       if (route === 'wallet/balance' || route === 'wallet/history') {
         const snap = await net.snapshot(owner);
         if (route.endsWith('balance')) return ok({ amount: snap.me.balance });
@@ -82,7 +83,7 @@ export function createApi({ store, net, core }) {
     if (post && route === 'reports') {
       if (body.demo_case !== undefined) fail(422, 'invalid_report');
       const key = req.headers['idempotency-key'] || randomUUID();
-      const { c, created } = core.postReport(
+      const { c, created } = await core.postReport(
         owner,
         body.text,
         key,

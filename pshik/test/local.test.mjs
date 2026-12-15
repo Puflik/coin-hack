@@ -8,7 +8,11 @@ import {once} from 'node:events';
 import {createServer} from 'node:net';
 import {Wallet,Interface,randomBytes,hexlify} from 'ethers';
 import {compile} from '../scripts/compile.mjs';
-test('два аккаунта, перевод, повторный вход и восстановление после перезапуска',async t=>{
+const database = process.env.PSH_TEST_DATABASE_URL;
+test('два аккаунта, перевод, арбитраж и сверка выплаты после перезапуска', {skip: database ? false : 'Укажите PSH_TEST_DATABASE_URL'}, async t=>{
+  const {connectDb}=await import('../server/db.mjs');
+  const schema='pshik_test_'+hexlify(randomBytes(8)).slice(2);
+  const db=await connectDb({connectionString:database,schema});
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'pshik-local-'));
   const sock=createServer().listen(0,'127.0.0.1');await once(sock,'listening');
   const port=sock.address().port;sock.close();await once(sock,'close');
@@ -16,15 +20,21 @@ test('два аккаунта, перевод, повторный вход и в
   const botKey=hexlify(randomBytes(32)), reviewKey=process.env.PSH_TEST_ARBITER_TOKEN || hexlify(randomBytes(32));
   let child;
   async function start(){
-    child=fork('scripts/local.mjs',{silent:true,env:{...process.env,PORT:String(port),PSH_LOCAL_DATA:dir,HACK_COIN_API_TOKEN:botKey,PSH_ARBITER_TOKEN:reviewKey,PSH_ARBITER_URL:process.env.PSH_TEST_ARBITER_URL || ''}});
+    child=fork('scripts/local.mjs',{silent:true,env:{...process.env,PORT:String(port),PSH_LOCAL_DATA:dir,DATABASE_URL:database,
+      PSH_DB_SCHEMA:schema,HACK_COIN_API_TOKEN:botKey,PSH_ARBITER_TOKEN:reviewKey,PSH_ARBITER_URL:process.env.PSH_TEST_ARBITER_URL || ''}});
     await new Promise((ok,fail)=>{
       const timeout=setTimeout(()=>fail(Error('Истёк срок запуска')),60000);
       child.once('exit',code=>{clearTimeout(timeout);fail(Error('Сервер завершился: '+code));});
       child.stdout.on('data',data=>{if(data.toString().includes(origin)){clearTimeout(timeout);ok();}});
+      child.stderr.on('data',data=>t.diagnostic(data.toString().trim()));
     });
   }
   async function stop(){if(child && child.exitCode===null){const exited=once(child,'exit');child.send('shutdown');await exited;}}
-  t.after(async()=>{await stop();await fs.rm(dir,{recursive:true,force:true});});
+  t.after(async()=>{
+    try {await stop();await fs.rm(dir,{recursive:true,force:true});} finally {
+      try {await db.pool.query(`DROP SCHEMA "${schema}" CASCADE`);} finally {await db.close();}
+    }
+  });
   await start();
   assert.equal((await fetch(origin)).status,200);
   const api=async(user,method,...args)=>{
@@ -44,6 +54,8 @@ test('два аккаунта, перевод, повторный вход и в
   const snapshot=u=>api(u,'snapshot',u.wallet.address);
   const first=await snapshot(a),second=await snapshot(b);
   assert.ok(first.me.active && second.me.active);
+  assert.equal(first.me.balance,164);
+  assert.equal(second.me.balance,164);
   const abi=new Interface((await compile()).abi);
   const raw=await a.wallet.signTransaction({to:first.contract,chainId:first.chainId,type:0,gasPrice:0,gasLimit:3000000,
     nonce:await api(a,'nonce',a.wallet.address),data:abi.encodeFunctionData('transfer',[b.wallet.address,7,hexlify(randomBytes(32))])});
@@ -61,9 +73,15 @@ test('два аккаунта, перевод, повторный вход и в
   const id=101, ids={telegram_user_id:id,chat_id:id};
   const bal=()=>rest('wallet/balance?telegram_user_id='+id,botKey);
   assert.equal((await bal())[0],404);
-  const {code}=await api(a,'telegramLink');
-  assert.equal((await rest('links',botKey,{...ids,code}))[0],200);
-  assert.equal((await rest('links',botKey,{...ids,code}))[0],422);
+  await assert.rejects(api(a,'telegramLink'), /пока недоступно/);
+  assert.equal((await rest('links',botKey,{...ids,code:'123456'}))[0],503);
+  await db.repo.transaction((tx)=>tx.telegramLink(id,first.me.address));
+  const {rows:[codeRow]}=await db.pool.query(`INSERT INTO telegram_link_codes
+    (id, wallet_address, telegram_user_id, code_mac, created_at)
+    VALUES ('00000000-0000-0000-0000-000000000001', $1, $2, $3, '2026-01-01 00:00:00+00')
+    RETURNING EXTRACT(EPOCH FROM (expires_at - created_at))::integer AS lifetime`,
+  [first.me.address.toLowerCase(),id,Buffer.alloc(32)]);
+  assert.equal(codeRow.lifetime,300);
   assert.equal((await bal())[1].amount,first.me.balance-7);
   const [history]= (await rest('wallet/history?telegram_user_id=101',botKey))[1].items;
   const [siteHistory]=(await snapshot(a)).history;
@@ -92,7 +110,7 @@ test('два аккаунта, перевод, повторный вход и в
   const webCase=await api(a,'appeal',{...webReport,program:0});
   assert.ok((await rest('reports?telegram_user_id=101',botKey))[1].items.some(item=>item.report_id===webCase.id));
   await assert.rejects(api(a,'caseAdmin','list'));
-  execFileSync(process.execPath,['scripts/admin.mjs','grant','bob'],{env:{...process.env,PSH_LOCAL_DATA:dir}});
+  execFileSync(process.execPath,['scripts/admin.mjs','grant','bob'],{env:{...process.env,DATABASE_URL:database,PSH_DB_SCHEMA:schema}});
   assert.ok((await api(b,'caseAdmin','list')).some(item=>item.id===receipt.report_id));
   await api(a,'submit',await a.wallet.signTransaction({to:first.contract,chainId:first.chainId,type:0,gasPrice:0,gasLimit:3000000,
     nonce:await api(a,'nonce',a.wallet.address),data:abi.encodeFunctionData('enroll',[0,1])}));
@@ -143,9 +161,24 @@ test('два аккаунта, перевод, повторный вход и в
   const payout=await api(b,'caseAdmin','approve',input);
   assert.equal(payout.amount,21);assert.equal(payout.status,'approved');
   assert.equal((await api(b,'caseAdmin','approve',input)).tx,payout.tx);
-  await stop();await start();
+  await stop();
+  // Restore the database state from just before receipt persistence while keeping the paid ledger.
+  const client=await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("UPDATE cases SET status = 'paying', result_tx_hash = NULL, result_amount = NULL WHERE id = $1",[input.id]);
+    await client.query("UPDATE attendance_reports SET status = 'pending' WHERE program_id = $1 AND member_id = $2",[report.program,report.member]);
+    await client.query("UPDATE payouts SET status = 'paying', tx_hash = NULL, amount_psh = NULL, block_number = NULL, confirmed_at = NULL WHERE program_id = $1 AND member_id = $2",[report.program,report.member]);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {client.release();}
+  await start();
   assert.equal((await rest('reports?telegram_user_id=101',botKey))[1].items.find(r=>r.report_id===input.id).status,'approved');
   assert.equal((await bal())[1].amount,first.me.balance-7+21);
+  assert.equal((await snapshot(a)).rewards.length,1);
+  assert.equal((await db.repo.getReport(report.key)).tx,payout.tx);
   if(process.env.PSH_TEST_TELEGRAM_RUNNER) {
     const telegram=spawn(process.env.PSH_TEST_PYTHON,[process.env.PSH_TEST_TELEGRAM_RUNNER],{
       env:{...process.env,PSH_TEST_URL:origin,PSH_TEST_BOT_TOKEN:botKey,
@@ -154,7 +187,7 @@ test('два аккаунта, перевод, повторный вход и в
     });
     assert.equal((await once(telegram,'exit'))[0],0);
   }
-  assert.equal((await snapshot(a)).me,null);
+  assert.equal((await snapshot(a)).me.address,a.wallet.address);
   await assert.rejects(api(a,'account',{login:'alice',proof:'wrong'}));
   const {keystore}=await api(a,'account',{login:'alice',proof:a.proof});
   const restored=await Wallet.fromEncryptedJson(keystore,'test-password-9432');

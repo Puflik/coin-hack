@@ -44,8 +44,9 @@ PSH.uiState = PSH.uiState || {};
           <div class="chips" role="group" aria-label="Фильтры афиши">
             ${chip('all', 'Все')}${chip('rewarded', 'С наградой')}${chip('week', 'Ближайшие 7 дней')}${chip('mine', 'Мои записи')}${chip('saved', 'Закладки')}
           </div>
+          ${['all', 'rewarded', 'week', 'mine'].includes(f) ? '<div data-managed-events></div>' : ''}
           ${list.length ? `<div class="masonry">${list.map((e) => PSH.comp.eventCard(e)).join('')}</div>`
-            : `<div class="empty"><img src="assets/mascot/st-faint.webp" alt=""><h3>По фильтру ничего нет</h3>
+            : `<div class="empty" data-legacy-events-empty><img src="assets/mascot/st-faint.webp" alt=""><h3>По фильтру ничего нет</h3>
               <p>${f === 'mine' ? 'Вы пока никуда не записаны.' : f === 'saved' ? 'Сохраните событие закладкой на обложке.' : 'Событий с такими условиями пока нет.'}</p>
               <button class="btn btn--soft" data-action="events-filter" data-val="all">Показать все события</button></div>`}
           <div class="card card--cream mt-6 row gap-4 wrap">
@@ -58,6 +59,10 @@ PSH.uiState = PSH.uiState || {};
           </div>
         </div>
       </div>`;
+    },
+    mount(root) {
+      const target = root.querySelector('[data-managed-events]');
+      if (target) PSH.loadManagedEvents(target, PSH.uiState.events.filter);
     },
   };
 

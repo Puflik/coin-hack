@@ -75,6 +75,10 @@
     let meta = null;
     let cache = { key: null, value: null };
     let labelMap = null;
+    const managedPrograms = o.managedPrograms || (async () => []);
+    const historyOrders = o.historyOrders || (async () => []);
+    const getProgram = async (id) => seed.programs[id] || (await managedPrograms()).find((p) => p.id === id);
+    const sessionsFor = (p) => p.sessions || attendance.schedule(p, meta.startDay);
 
     // ------------------------------------------------------------ базовые вызовы
 
@@ -167,11 +171,14 @@
       } catch (e) { throw explain(e); }
     }
 
-    async function exec(wallet, fn, args, at) {
+    async function signCall(wallet, fn, args) {
       const data = iface.encodeFunctionData(fn, args || []);
       const nonce = N(await rpc('eth_getTransactionCount', [wallet.address, 'latest']));
-      const raw = await wallet.signTransaction({ to: address, data, nonce, gasLimit: 3000000, gasPrice: 0, chainId: CHAIN_ID, type: 0 });
-      return broadcast(raw, at);
+      return wallet.signTransaction({ to: address, data, nonce, gasLimit: 3000000, gasPrice: 0, chainId: CHAIN_ID, type: 0 });
+    }
+
+    async function exec(wallet, fn, args, at) {
+      return broadcast(await signCall(wallet, fn, args), at);
     }
 
     /** Решение совета 3 из 4: предложение (голос автора) и два одобрения разных членов. */
@@ -225,6 +232,7 @@
         await store.set('meta', meta);
       }
       if (meta.codeHash !== codeHash) throw Object.assign(new Error('Контракт обновился — нужна новая учебная сеть'), { code: 'upgrade' });
+      if (meta.contract && lower(meta.contract) !== lower(address)) throw new Error('Адрес контракта не совпадает с сохранённой сетью');
       const total = 1 + 3 + seed.programs.length + seed.items.length + seed.peers.length * 6;
       let done = 0;
       const step = { next: () => ({ done: ++done, total }) };
@@ -272,6 +280,11 @@
       return status();
     }
 
+    async function ensureShopPartner() {
+      if (await one('memberId', [partner.address]) !== ZERO) return;
+      await decide(KIND.Admit, partner.address, ethers.id('pshik:shop-partner:' + partner.address), 0, 'Допуск получателя оплаты магазина');
+    }
+
     async function status() {
       const b = await latest();
       return {
@@ -306,14 +319,15 @@
         `Одноразовый код: ${nonce}`,
         `Действует до: ${new Date(exp * 1000).toISOString()}`,
       ].join('\n');
-      challenges.set(lower(a), { message, exp });
+      if (store.setChallenge) await store.setChallenge(a, { message, exp });
+      else challenges.set(lower(a), { message, exp });
       return { message };
     }
 
     async function join(p) {
       const a = ethers.getAddress(p.address);
-      const ch = challenges.get(lower(a));
-      challenges.delete(lower(a));
+      const ch = store.takeChallenge ? await store.takeChallenge(a) : challenges.get(lower(a));
+      if (!store.takeChallenge) challenges.delete(lower(a));
       if (!ch || ch.exp < (await chainNow())) throw new Error('Запрос подписи устарел — повторите вход');
       if (lower(ethers.verifyMessage(ch.message, p.signature)) !== lower(a)) throw new Error('Подпись не прошла проверку');
       const name = String(p.name || '').trim().replace(/\s+/g, ' ').slice(0, 60) || 'Участник';
@@ -342,7 +356,9 @@
     async function report(p) {
       const a = ethers.getAddress(p.address);
       const program = N(p.program);
-      if (!seed.programs[program]) throw new Error('Программа не найдена');
+      const definition = await getProgram(program);
+      if (!definition) throw new Error('Программа не найдена');
+      if (definition.acceptsReports === false) throw new Error('Приём табелей закрыт');
       const intervals = (p.intervals || []).map((v) => [N(v[0]), N(v[1])]);
       const expected = reportMessage(a, program, intervals);
       if (p.message !== expected) throw new Error('Текст табеля не совпадает с подписью');
@@ -352,14 +368,20 @@
       const role = N(await one('roleOf', [program, m]));
       if (!role) throw new Error('Сначала запишитесь на программу');
       if (await one('paid', [program, m])) throw new Error('Выплата по этой программе уже проведена');
-      const sessions = attendance.schedule(seed.programs[program], meta.startDay);
+      const sessions = sessionsFor(definition);
+      const submittedAt = await chainNow();
+      if (definition.sessions && intervals.some(([, end]) => end > Math.floor(now() / 1000))) {
+        throw new Error('Табель может содержать только прошедшее время');
+      }
       const norm = attendance.normalize(intervals, sessions);
+      const amount = attendance.payout(norm.total, definition.rate[role]);
+      if (definition.sessions && !amount) throw new Error('Для начисления нужен оплачиваемый интервал в расписании');
       const key = `report:${program}:${m}`;
       const r = {
         key, program, member: m, address: a, role, intervals, signature: p.signature,
         perSession: norm.perSession, seconds: norm.total,
-        expected: attendance.payout(norm.total, seed.programs[program].rate[role]),
-        submittedAt: await chainNow(), status: 'pending',
+        expected: amount,
+        submittedAt, status: 'pending',
       };
       await store.set(key, r);
       cache.key = null;
@@ -370,23 +392,24 @@
       return ['Табель «Пшик»', `Программа: ${program}`, `Адрес: ${a}`, `Интервалы: ${JSON.stringify(intervals)}`].join('\n');
     }
 
-    async function settleReport(key) {
+    async function settleReport(key, persist = true) {
       const r = await store.get(key);
       if (!r) throw new Error('Табель не найден');
       if (r.status !== 'pending') throw new Error('Табель уже обработан');
-      const p = seed.programs[r.program];
-      const sessions = attendance.schedule(p, meta.startDay);
+      const p = await getProgram(r.program);
+      if (!p) throw new Error('Программа не найдена');
+      const sessions = sessionsFor(p);
       const others = [];
-      for (const k of await store.keys('report:')) {
-        if (k === key) continue;
-        const x = await store.get(k);
-        if (x && x.member === r.member && x.status === 'paid') others.push(...x.intervals);
+      const reports = store.listReports ? await store.listReports(r.member) :
+        await Promise.all((await store.keys('report:')).map((k) => store.get(k)));
+      for (const x of reports) {
+        if (x && x.key !== key && x.member === r.member && x.status === 'paid') others.push(...x.intervals);
       }
       let norm;
       try { norm = attendance.normalize(r.intervals, sessions, others); } catch (e) {
         r.status = 'review';
         r.reason = e.message;
-        await store.set(key, r);
+        if (persist) await store.set(key, r);
         cache.key = null;
         return r;
       }
@@ -394,14 +417,14 @@
       if (!amount) {
         r.status = 'rejected';
         r.reason = ERRORS.minimum;
-        await store.set(key, r);
+        if (persist) await store.set(key, r);
         cache.key = null;
         return r;
       }
       const evidence = ethers.keccak256(ethers.toUtf8Bytes(JSON.stringify({ v: 2, program: r.program, member: r.member, intervals: r.intervals, perSession: norm.perSession })));
       const receipt = await exec(organizer, 'settle', [r.program, r.member, norm.perSession, evidence]);
       Object.assign(r, { status: 'paid', perSession: norm.perSession, seconds: norm.total, amount, evidence, tx: receipt.hash, block: receipt.block, confirmedAt: await blockTime(receipt.block) });
-      await store.set(key, r);
+      if (persist) await store.set(key, r);
       cache.key = null;
       return r;
     }
@@ -423,7 +446,7 @@
       if (!item.text.trim()) throw new Error('Опишите ситуацию');
       if (item.topic === 'reward') {
         const program = Number(p.program);
-        if (p.program == null || p.program === '' || !Number.isInteger(program) || !seed.programs[program]) throw new Error('Выберите мероприятие');
+        if (p.program == null || p.program === '' || !Number.isInteger(program) || !await getProgram(program)) throw new Error('Выберите мероприятие');
         item.program = program;
         item.status = 'waiting_organizer';
         item.answer = 'Обращение направлено организатору для проверки посещения.';
@@ -438,7 +461,7 @@
       const member = await one('memberId', [item.address]);
       const paid = member !== ZERO && await one('paid', [item.program, member]);
       const report = member !== ZERO ? await store.get(`report:${item.program}:${member}`) : null;
-      return { paid: !!paid, confirmed_minutes: [], hourly_rate: report ? seed.programs[item.program].rate[report.role] : null, reportKey: report?.key || null, reportStatus: report?.status || null };
+      return { paid: !!paid, confirmed_minutes: [], hourly_rate: report ? (await getProgram(item.program))?.rate[report.role] ?? null : null, reportKey: report?.key || null, reportStatus: report?.status || null };
     }
 
     async function appealReview(id, result) {
@@ -479,6 +502,7 @@
     }
 
     async function appeals(addr) {
+      if (store.listCases) return store.listCases({ wallet: addr });
       const out = [];
       for (const k of await store.keys('appeal:')) {
         const x = await store.get(k);
@@ -534,13 +558,14 @@
       }
 
       const programs = [];
+      const managed = new Map((await managedPrograms()).map((program) => [program.id, program]));
       for (let i = 0; i < programsRaw.length; i++) {
         const p = programsRaw[i];
-        const s = seed.programs[i] || { days: [], rate: [0, 0, 0, 0] };
+        const s = seed.programs[i] || managed.get(i) || { days: [] };
         programs.push({
-          id: i, key: s.key, rate: p.rate.map(N), seats: p.seats.map(N), dayCount: N(p.dayCount), dayCap: N(p.dayCap),
+          id: i, key: s.key, title: s.title, rate: p.rate.map(N), seats: p.seats.map(N), dayCount: N(p.dayCount), dayCap: N(p.dayCap),
           budget: N(p.budget), left: N(p.left), open: p.open,
-          sessions: meta ? attendance.schedule(s, meta.startDay) : [],
+          sessions: meta ? sessionsFor(s) : [],
           my: my && my.joined ? { role: roles[i] || 0, paid: !!paidFlags[i], report: await store.get(`report:${i}:${memberId}`) } : null,
         });
       }
@@ -585,7 +610,10 @@
       }
 
       // Журнал движений по адресу (событие Flow).
-      for (const x of await logs('Flow', [pad(me)])) {
+      const flows = await logs('Flow', [pad(me)]);
+      const payments = flows.filter(({ ev }) => N(ev.args.kind) === 2 && ev.args.delta < 0n).map((entry) => entry.tx);
+      const ordersByHash = new Map((await historyOrders(payments, lower(me))).map((order) => [order.payment_tx_hash, order]));
+      for (const x of flows) {
         const kind = FLOW[N(x.ev.args.kind)] || 'other';
         const ref = x.ev.args.ref;
         const entry = { id: x.tx + ':' + x.index, tx: x.tx, block: x.block, index: x.index, time: await blockTime(x.block), kind, delta: N(x.ev.args.delta), ref: N(ref <= BigInt(Number.MAX_SAFE_INTEGER) ? ref : 0) };
@@ -594,6 +622,11 @@
           entry.counterparty = cp;
           entry.counterpartyName = names.get(lower(cp)) || shortAddr(cp);
           entry.ref = 0;
+          const order = ordersByHash.get(entry.tx);
+          if (order && entry.delta < 0 && entry.delta === -Number(order.total_psh) && cp === partner.address) {
+            entry.kind = 'order-payment';
+            entry.orderId = order.id;
+          }
         }
         value.history.push(entry);
       }
@@ -605,11 +638,9 @@
 
     async function operatorView() {
       const names = await labels();
-      const reports = [];
-      for (const k of await store.keys('report:')) {
-        const r = await store.get(k);
-        if (r) reports.push(Object.assign({ name: names.get(lower(r.address)) || shortAddr(r.address) }, r));
-      }
+      const storedReports = store.listReports ? await store.listReports() :
+        await Promise.all((await store.keys('report:')).map((k) => store.get(k)));
+      const reports = storedReports.filter(Boolean).map((r) => ({ name: names.get(lower(r.address)) || shortAddr(r.address), ...r }));
       reports.sort((a, b) => b.submittedAt - a.submittedAt);
       const ordersRaw = (await read('allOrders'))[0];
       const orders = ordersRaw.map((x, id) => ({ id, buyer: x.buyer, buyerName: names.get(lower(x.buyer)) || shortAddr(x.buyer), item: N(x.item), amount: N(x.amount), rubKop: N(x.rubKop), stage: N(x.stage) })).reverse();
@@ -633,7 +664,7 @@
       const id = N(p.id);
       switch (action) {
         case 'resolveAppeal': return resolveAppeal(p);
-        case 'settle': return settleReport(String(p.key));
+        case 'settle': return settleReport(String(p.key), p.persist !== false);
         case 'reject': return rejectReport(String(p.key), p.reason);
         case 'closeProgram': return exec(organizer, 'closeProgram', [id]);
         case 'issue': return exec(partner, 'resolve', [id, true]);
@@ -695,10 +726,93 @@
       return { head, blocks, contract: address, chainId: CHAIN_ID, codeHash };
     }
 
+    async function financialWindow(before) {
+      const head = N(await rpc('eth_blockNumber'));
+      const last = Math.min(before ?? head, head);
+      const first = Math.max(0, last - 255);
+      const eventNames = ['Flow', 'ProgramPublished', 'ProgramClosed', 'Decision'];
+      const raw = await rpc('eth_getLogs', [{
+        address, fromBlock: hex(first), toBlock: hex(last), topics: [eventNames.map(topic)],
+      }]);
+      const entries = new Map();
+      for (const log of raw) {
+        const { name, args } = iface.parseLog(log);
+        const hash = log.transactionHash;
+        const entry = entries.get(hash) || { hash, block: N(log.blockNumber), index: 0, movements: [] };
+        entry.index = Math.max(entry.index, N(log.logIndex));
+        if (name === 'Flow') {
+          const delta = N(args.delta);
+          if (!delta) continue;
+          const kind = FLOW[N(args.kind)] || 'other';
+          entry.movements.push({ address: args.account, delta });
+          entry.kind = kind;
+          if (kind !== 'transfer') entry.reference = N(args.ref);
+        } else if (name === 'ProgramPublished' || name === 'ProgramClosed') {
+          entry.amount = N(name === 'ProgramPublished' ? args.budget : args.returned);
+          if (!entry.amount) continue;
+          entry.kind = name === 'ProgramPublished' ? 'program-reserve' : 'program-release';
+          entry.reference = N(args.id);
+        } else {
+          if (!args.executed) continue;
+          const proposal = await read('proposals', [args.id]);
+          if (N(proposal.kind) !== KIND.Mint) continue;
+          entry.kind = 'mint';
+          entry.amount = N(proposal.amount);
+          entry.reference = N(args.id);
+        }
+        entries.set(hash, entry);
+      }
+      const names = await labels();
+      for (const entry of entries.values()) {
+        const credit = entry.movements.reduce((sum, movement) => sum + Math.max(0, movement.delta), 0);
+        entry.amount ??= credit || entry.movements.reduce((sum, movement) => sum - movement.delta, 0);
+        entry.time = await blockTime(entry.block);
+        for (const movement of entry.movements) movement.name = names.get(lower(movement.address)) || shortAddr(movement.address);
+      }
+      return { entries: [...entries.values()].sort((a, b) => b.block - a.block || b.index - a.index), older: first > 0 ? first - 1 : null };
+    }
+
     return {
-      address, codeHash, roles: { council, organizer, partner, peers },
-      loadMeta, ensureSetup, status, challenge, join, broadcast, report, reportMessage,
-      appeal, appeals, appealFacts, appealReview, snapshot, operatorView, operator, explorer, chainNow,
+      address, codeHash, chainId: CHAIN_ID, roles: { council, organizer, partner, peers },
+      loadMeta, ensureSetup, ensureShopPartner, status, challenge, join, broadcast, report, reportMessage,
+      checkTransaction: preflight,
+      getProgram,
+      invalidateSnapshot: () => { cache.key = null; },
+      signOrganizerCall: (fn, args) => signCall(organizer, fn, args),
+      programPublication: async (hash) => {
+        const receipt = await rpc('eth_getTransactionReceipt', [hash]);
+        const entry = receipt?.logs.find((log) => lower(log.address) === lower(address) && log.topics[0] === topic('ProgramPublished'));
+        if (!entry || N(receipt.status) !== 1) return null;
+        const { id, budget } = iface.parseLog(entry).args;
+        return { id: N(id), budget: N(budget) };
+      },
+      programState: async (id, wallet) => {
+        const program = await one('program', [id]);
+        const state = { seats: program.seats.map(N), budget: N(program.budget), left: N(program.left), open: program.open };
+        if (!wallet) return state;
+        const member = await one('memberId', [wallet]);
+        return { ...state, member, role: N(await one('roleOf', [id, member])), paid: Boolean(await one('paid', [id, member])) };
+      },
+      programParticipants: async (id) => {
+        const tag = await rpc('eth_blockNumber');
+        const enrollments = await logs('Enrolled', [ethers.toBeHex(id, 32)]);
+        const members = [...new Set(enrollments.map(({ ev }) => ev.args.person))];
+        const participants = [];
+        for (const member of members) {
+          const role = N(await one('roleOf', [id, member], tag));
+          if (role) participants.push({
+            member, role,
+            address: await one('wallet', [member], tag),
+            paid: Boolean(await one('paid', [id, member], tag)),
+          });
+        }
+        return participants;
+      },
+      transactionReceipt: async (hash) => {
+        const receipt = await rpc('eth_getTransactionReceipt', [hash]);
+        return receipt && receiptInfo(receipt);
+      },
+      appeal, appeals, appealFacts, appealReview, snapshot, operatorView, operator, explorer, financialWindow, chainNow,
       nonce: async (a) => N(await rpc('eth_getTransactionCount', [ethers.getAddress(a), 'latest'])),
       abi: artifact.abi,
     };

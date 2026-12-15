@@ -179,12 +179,11 @@ PSH.uiState = PSH.uiState || {};
       const me = s.me;
       const p = me.profile || {};
       const menu = [
-        ['#/orders', 'box', 'Мои заказы', `${s.orders.filter((o) => o.stage === 1).length} к выдаче`],
+        ['#/orders', 'box', 'Мои заказы', 'адреса выдачи'],
         ['#/activity', 'doc', 'История операций', `${s.history.length} записей`],
         ['#/inbox', 'bell', 'Уведомления', M.unreadCount() ? `${M.unreadCount()} новых` : 'всё прочитано'],
         ['#/support', 'info', 'Поддержка', 'обращения и споры'],
         ['#/operator', 'users', 'Кабинет демо-ролей', 'организатор, партнёр, совет'],
-        ['#/explorer', 'cube', 'Обозреватель блоков', `блок ${num(s.block)}`],
         ['#/about', 'shield', 'Как устроена сеть', 'контракт, роли, данные'],
       ];
       return `<div class="page page-enter">

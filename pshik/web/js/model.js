@@ -94,7 +94,8 @@ PSH.model = (function () {
   }
 
   function program(id) {
-    return seed.programs[id] || { title: `Программа №${id}`, short: `Программа №${id}` };
+    const title = snap()?.programs[id]?.title || `Программа №${id}`;
+    return seed.programs[id] || { title, short: title };
   }
 
   /** Описание строки истории по событию Flow. */
@@ -109,6 +110,9 @@ PSH.model = (function () {
         Object.assign(out, e.delta < 0
           ? { icon: 'send', type: 'transfer', title: `Перевод · ${e.counterpartyName}`, meta: 'Перевод внутри закрытой сети' }
           : { icon: 'receive', type: 'transfer', title: `Перевод от ${e.counterpartyName}`, meta: 'Перевод внутри закрытой сети' });
+        break;
+      case 'order-payment':
+        Object.assign(out, { icon: 'box', type: 'purchase', title: 'Оплата заказа', meta: 'Оплата листиками', shopOrder: e.orderId });
         break;
       case 'reward': {
         const reward = s && s.rewards.find((r) => r.tx === e.tx);

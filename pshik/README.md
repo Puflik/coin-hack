@@ -1,6 +1,6 @@
 # Пшик · локальная версия
 
-На Windows запустите **START.cmd**, дождитесь появления адреса в окне и откройте **http://127.0.0.1:4184/**. Нужен Node.js 24. При переносе на другой компьютер установите зависимости через pnpm с помощью `pnpm install --frozen-lockfile`. Из терминала запуск также доступен через `pnpm start`.
+Для запуска нужны Node.js 24 и PostgreSQL. Укажите `DATABASE_URL`, если ваша база отличается от локальной `postgresql://pshik:pshik-dev@127.0.0.1:5432/pshik`. На Windows запустите **START.cmd** и откройте **http://127.0.0.1:4184/**. Для ручного запуска из этого каталога выполните `pnpm install --frozen-lockfile`, `npm install --prefix server` и `pnpm start`.
 
 ## Первый вход
 
