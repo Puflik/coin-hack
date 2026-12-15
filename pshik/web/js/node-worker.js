@@ -147,7 +147,6 @@ const METHODS = {
   appeals: (address) => net.appeals(address),
   operatorView: () => net.operatorView(),
   operator: (action, p) => net.operator(action, p),
-  explorer: (q) => net.explorer(q),
 
 };
 

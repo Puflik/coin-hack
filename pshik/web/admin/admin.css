@@ -29,6 +29,10 @@ fieldset > button { justify-self: start; }
 .role { display: grid; grid-template-columns: 2fr 1fr 1fr auto; gap: .5rem; align-items: end; margin-bottom: .6rem; }
 article p, article h3 { margin: 0; overflow-wrap: anywhere; }
 article [data-report-feedback] { color: #982c20; }
+article code, .network-context { overflow-wrap: anywhere; }
+.chain-entry { border-top: 1px solid var(--border); padding-top: .65rem; }
+.chain-entry p { margin-block: .25rem; }
+.chain-entry[data-highlight] { border-left: .25rem solid #245737; padding-left: .65rem; }
 article img { width: 5rem; height: 5rem; object-fit: cover; border-radius: .4rem; }
 article small { color: #4a6050; }
 dialog { max-width: min(94vw, 29rem); border: 1px solid var(--border); border-radius: .65rem; color: inherit; }

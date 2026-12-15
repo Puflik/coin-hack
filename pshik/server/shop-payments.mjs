@@ -30,7 +30,11 @@ export function shopPayments(data, net) {
         receipt = await net.transactionReceipt(payment.payment_tx_hash);
       }
     }
-    if (receipt) return data.finishPayment(payment, receipt.status === 1);
+    if (receipt) {
+      const order = await data.finishPayment(payment, receipt.status === 1);
+      if (receipt.status === 1) net.invalidateSnapshot();
+      return order;
+    }
     if (await net.nonce(payment.wallet_address) > tx.nonce) return data.finishPayment(payment, false);
     return data.getOrder(payment.id, payment.wallet_address);
   }

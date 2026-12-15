@@ -223,13 +223,17 @@
     title: 'Заказ', nav: 'catalog', auth: true,
     render: () => page('Заказ'),
     mount(root, params) {
-      load(root, () => api('/student/orders/' + encodeURIComponent(params.id)), (order) => `<article class="card">
+      load(root, () => api('/student/orders/' + encodeURIComponent(params.id)), (order) => {
+        const payment = PSH.store.snap.history.find((entry) => entry.tx === order.payment_tx_hash && entry.delta < 0);
+        return `<article class="card">
         <h2>${states[order.status] || 'Ожидает подписи'}</h2><p>Номер ${esc(order.id)}</p>
         ${pickupNotice(order)}
         ${orderItems(order.items)}<p><b>Итого ${formatMoney(order.total_psh)}</b></p>
         ${order.payment_tx_hash ? `<p class="small break">Транзакция ${esc(order.payment_tx_hash)}</p>` : ''}
-        ${order.payment_receipt ? link('#/explorer?block=' + order.payment_receipt.block + '&tx=' + encodeURIComponent(order.payment_receipt.hash), 'Посмотреть оплату в Ganache') : ''}
-        ${order.status === 'paying' ? '<button class="btn btn--soft" data-action="shop-refresh">Проверить статус</button>' : ''}</article>`);
+        ${order.payment_receipt ? `<p class="small">Блок ${num(order.payment_receipt.block)}</p>` : ''}
+        ${payment ? link('#/activity/' + encodeURIComponent(payment.id), 'Открыть квитанцию') : ''}
+        ${order.status === 'paying' ? '<button class="btn btn--soft" data-action="shop-refresh">Проверить статус</button>' : ''}</article>`;
+      });
     },
   };
   PSH.actions['shop-refresh'] = () => PSH.refresh().catch(() => PSH.render());

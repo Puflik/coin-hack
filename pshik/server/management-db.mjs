@@ -275,6 +275,9 @@ export function managementDb(pool) {
     getOrder: (id, wallet) => getOrder(pool, id, wallet),
     listOrders: (wallet) => rows(pool, `${ordersWithItems} WHERE o.status <> 'quoted'
       ${wallet ? 'AND o.wallet_address = $1' : ''} ORDER BY o.created_at DESC LIMIT 100`, wallet ? [wallet] : []),
+    ordersByPaymentHashes: (hashes, wallet = null) => hashes.length ? rows(pool, `SELECT id, wallet_address, total_psh, payment_tx_hash
+      FROM shop_orders WHERE status = 'paid' AND payment_tx_hash = ANY($1::text[])
+      AND ($2::text IS NULL OR wallet_address = $2)`, [hashes, wallet]) : [],
     pendingPayments: () => rows(pool, `SELECT id, wallet_address, payment_tx_hash, pending_transaction
       FROM shop_orders WHERE status = 'paying' ORDER BY created_at LIMIT 100`),
     purgeExpired: async () => {

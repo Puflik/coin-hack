@@ -15,7 +15,6 @@ PSH.uiState = PSH.uiState || {};
   const snap = () => PSH.store.snap;
 
   PSH.uiState.opView = null;
-  PSH.uiState.explorer = null;
 
   async function loadOperator() {
     try {
@@ -93,7 +92,7 @@ PSH.uiState = PSH.uiState || {};
               <td class="right num">${fmt.duration(r.seconds || 0)}</td><td class="right num">${r.amount != null ? r.amount : r.expected}</td>
               <td>${badge(b[0], b[1])}${r.reason ? `<div class="muted micro">${esc(r.reason)}</div>` : ''}</td>
               <td class="right nowrap">${r.status === 'pending' ? `<button class="btn btn--primary btn--sm" data-action="op-report-confirm" data-key="${esc(r.key)}">Подтвердить</button>
-                <button class="btn btn--ghost btn--sm" data-action="op-reject" data-key="${esc(r.key)}">Отклонить</button>` : r.tx ? `<a class="small" href="#/explorer?tx=${r.tx}">блок ${num(r.block)}</a>` : ''}</td></tr>`;
+                <button class="btn btn--ghost btn--sm" data-action="op-reject" data-key="${esc(r.key)}">Отклонить</button>` : r.tx ? `<a class="small" href="/admin/#explorer?block=${r.block}&tx=${esc(r.tx)}">блок ${num(r.block)}</a>` : ''}</td></tr>`;
           }).join('')}</tbody></table></div>` : '<p class="muted small mt-3">Табелей пока нет. Запишитесь на программу и отправьте табель со страницы события.</p>'}
       </div>
       <div class="card mt-4"><h3>Программы и бюджеты</h3>
@@ -165,7 +164,7 @@ PSH.uiState = PSH.uiState || {};
           ${roles ? roles.council.map((a, i) => row(PSH.seed.council[i], a)).join('') + row(PSH.seed.organizerName, roles.organizer) + row(PSH.seed.partnerName, roles.partner) + roles.peers.map((a, i) => row(PSH.seed.peers[i].name, a)).join('') : ''}
         </div>
         <p class="muted small mt-3">Ключи ролей созданы случайно при запуске сети на этом компьютере и хранятся в папке данных сервера. Для пилота роли выносятся на отдельные узлы Besu QBFT (папка network/ в репозитории).</p>
-        <div class="row gap-3 wrap mt-4"><a class="btn btn--soft btn--sm" href="#/explorer">${icon('cube', 'icon--sm')} Обозреватель</a>
+        <div class="row gap-3 wrap mt-4"><a class="btn btn--soft btn--sm" href="/admin/#explorer">${icon('cube', 'icon--sm')} Обозреватель</a>
           </div></div>`;
   }
 
@@ -211,73 +210,6 @@ PSH.uiState = PSH.uiState || {};
   PSH.actions['op-suspend'] = (el) => run('suspend', { address: el.dataset.address }, () => 'Участие приостановлено');
   PSH.actions['op-restore'] = (el) => run('restore', { address: el.dataset.address }, () => 'Участие восстановлено');
 
-
-  /* ================= ОБОЗРЕВАТЕЛЬ ================= */
-
-  async function loadExplorer(before, append) {
-    try {
-      const data = await PSH.node.call('explorer', { before, limit: 15 });
-      const prev = PSH.uiState.explorer;
-      PSH.uiState.explorer = append && prev ? Object.assign(data, { blocks: prev.blocks.concat(data.blocks) }) : data;
-      PSH.uiState.explorerBlock = snap().block;
-    } catch (e) {
-      toast(e.message, 'err');
-    }
-    if (location.hash.startsWith('#/explorer')) PSH.render();
-  }
-
-  PSH.screens.explorer = {
-    title: 'Обозреватель блоков',
-    nav: 'profile',
-    render(params) {
-      const s = snap();
-      const q = params.query || {};
-      const ex = PSH.uiState.explorer;
-      const focusBlock = q.block ? Number(q.block) : null;
-      const blocks = ex ? ex.blocks : [];
-      const last = blocks.length ? blocks[blocks.length - 1].number : 0;
-      return `<div class="page page-enter">
-        <div class="container">
-          <div class="page-head"><div><h1>Обозреватель блоков</h1>
-            <p class="page-head__sub muted">Общая цепочка локального сервера: каждый блок содержит подписанные транзакции и квитанции событий контракта.</p></div>
-            <button class="btn btn--ghost btn--sm" data-action="explorer-refresh">${icon('refresh', 'icon--sm')} Обновить</button></div>
-          <div class="stats">
-            <div class="stat"><div class="stat__label">Высота</div><div class="stat__value num">${num(s.block)}</div></div>
-            <div class="stat"><div class="stat__label">Сеть</div><div class="stat__value num">${s.chainId}</div></div>
-            <div class="stat"><div class="stat__label">Выпуск</div><div class="stat__value num">${num(s.stats.supply)}</div></div>
-            <div class="stat"><div class="stat__label">Инвариант</div><div class="stat__value">${s.stats.audit ? badge('ok', 'сходится') : badge('err', 'нет')}</div></div>
-          </div>
-          <p class="muted small mt-3">Контракт <code class="hash">${esc(s.contract)}</code></p>
-          ${!ex ? PSH.ui.skeletonList(4) : `<div class="col gap-3 mt-4">${blocks.map((b) => `<div class="card block-card ${focusBlock === b.number ? 'block-card--focus' : ''}" id="block-${b.number}">
-            <div class="row-2 wrap gap-2"><div><b class="num">Блок ${num(b.number)}</b> <span class="muted small">· ${esc(fmt.dateTime(b.time))}</span></div>
-              <code class="hash muted small">${esc(fmt.hash(b.hash))}</code></div>
-            ${b.txs.length ? b.txs.map((t) => `<div class="block-tx ${q.tx === t.hash ? 'block-tx--focus' : ''}">
-              <span>${t.status ? badge('ok', 'успех') : badge('err', 'отказ')}</span>
-              <span class="grow"><b>${esc(t.method)}</b>${t.args ? `<span class="muted small">(${esc(t.args)})</span>` : ''}
-                <span class="muted micro" style="display:block">${esc(t.fromName)} · nonce ${t.nonce} · событий ${t.logs} · газ ${num(t.gasUsed)}</span></span>
-              <button class="linklike hash small" data-action="copy-text" data-text="${esc(t.hash)}" title="Скопировать хеш">${esc(fmt.hash(t.hash))}</button></div>`).join('')
-              : '<p class="muted small mt-2">Пустой блок — такт сети после простоя.</p>'}
-          </div>`).join('')}</div>
-          ${last > 0 ? `<button class="btn btn--soft btn--block mt-4" data-action="explorer-more" data-before="${last - 1}">Показать более ранние блоки</button>` : ''}`}
-        </div>
-      </div>`;
-    },
-    mount(root, params) {
-      const q = params.query || {};
-      const target = q.block ? Number(q.block) : null;
-      const ex = PSH.uiState.explorer;
-      const stale = !ex || PSH.uiState.explorerBlock !== snap().block;
-      const missing = target != null && ex && !ex.blocks.some((b) => b.number === target);
-      if (stale || missing) loadExplorer(target != null ? target + 2 : undefined);
-      else if (target != null) {
-        const el = root.querySelector('#block-' + target);
-        if (el) el.scrollIntoView({ block: 'center' });
-      }
-    },
-  };
-
-  PSH.actions['explorer-refresh'] = () => loadExplorer();
-  PSH.actions['explorer-more'] = (el) => loadExplorer(Number(el.dataset.before), true);
 
   /* ================= КАК УСТРОЕНА СЕТЬ ================= */
 

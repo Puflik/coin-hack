@@ -35,7 +35,6 @@ window.PSH = window.PSH || {};
     { re: /^#\/support$/, screen: 'support' },
     { re: /^#\/operator$/, screen: 'operator' },
     { re: /^#\/operator\/([^/]+)$/, screen: 'operator', key: 'id' },
-    { re: /^#\/explorer$/, screen: 'explorer' },
     { re: /^#\/about$/, screen: 'about' },
   ];
 
@@ -79,7 +78,7 @@ window.PSH = window.PSH || {};
     const prof = (s && s.me && s.me.profile) || PSH.wallet.profile();
     const navItems = NAV.slice(0, -1).map((n) => `<a class="nav-item ${active === n.id ? 'nav-item--active' : ''}" href="${n.href}" ${active === n.id ? 'aria-current="page"' : ''}>${icon(n.icon)} ${n.label}</a>`).join('');
     const tabs = NAV.map((n) => `<a class="tab-item ${active === n.id ? 'tab-item--active' : ''}" href="${n.href}" ${active === n.id ? 'aria-current="page"' : ''}>${icon(n.icon)}<span>${n.label}</span></a>`).join('');
-    const net = s ? `<a class="net-pill" href="#/explorer" title="Обозреватель блоков"><span class="net-pill__dot"></span>блок ${num(s.block)}</a>`
+    const net = s ? `<span class="net-pill"><span class="net-pill__dot"></span>блок ${num(s.block)}</span>`
       : `<span class="net-pill net-pill--wait"><span class="net-pill__dot"></span>сеть запускается</span>`;
     return `
       <aside class="rail">
@@ -105,7 +104,7 @@ window.PSH = window.PSH || {};
         <main id="app" tabindex="-1"></main>
         <footer class="site-foot"><div class="container small muted">
           «Пшик» · учебная сеть ИРИТ–РТФ УрФУ · листики не имеют денежной стоимости ·
-          <a href="#/about">Как устроена сеть</a> · <a href="#/explorer">Обозреватель</a> · <a href="/admin/">Вход для администратора</a>
+          <a href="#/about">Как устроена сеть</a> · <a href="/admin/">Вход для администратора</a>
         </div></footer>
       </div>
       <nav class="tabbar" aria-label="Основные разделы">${tabs}</nav>`;
@@ -156,6 +155,10 @@ window.PSH = window.PSH || {};
   }
 
   function paint() {
+    if (parseHash().path === '#/explorer') {
+      location.replace('/admin/' + location.hash.replace(/^#\/explorer/, '#explorer'));
+      return;
+    }
     const route = resolve();
     const st = PSH.store;
     let screen = route.screen;

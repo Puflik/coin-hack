@@ -339,6 +339,83 @@ async function renderOrders() {
 
 const overviewItems = [['events', 'Мероприятия'], ['products', 'Товары'], ['attendance', 'Табели'], ['cases', 'Обращения'], ['orders', 'Заказы']];
 const titles = Object.fromEntries(overviewItems);
+const transactionLabels = {
+  transfer: 'Перевод', 'order-payment': 'Оплата заказа', grant: 'Начисление из казны',
+  reward: 'Награда за участие', mint: 'Выпуск PSH', order: 'Резерв заказа',
+  'order-refund': 'Возврат за заказ', sale: 'Выручка за заказ',
+  'program-reserve': 'Резерв программы', 'program-release': 'Возврат резерва в казну',
+};
+const adminHref = (name, query = {}) => {
+  const search = new URLSearchParams(query).toString();
+  return '#' + name + (search ? '?' + search : '');
+};
+
+async function renderTransactions(query) {
+  const filters = {};
+  for (const key of ['kind', 'wallet']) {
+    const value = query.get(key);
+    if (value) filters[key] = value;
+  }
+  const cursor = query.get('cursor');
+  const search = new URLSearchParams({ ...filters, ...(cursor && { cursor }) });
+  const data = await api('/transactions?' + search);
+  const content = document.createElement('div');
+  const options = [['', 'Все операции'], ...Object.entries(transactionLabels)];
+  content.innerHTML = `<h2>Журнал операций</h2>
+    <form data-journal-filter>
+      <div class="grid"><label>Тип операции<select name="kind">${options.map(([kind, label]) =>
+        `<option value="${kind}" ${(filters.kind || '') === kind ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+      <label>Адрес кошелька<input name="wallet" value="${escape(filters.wallet)}" placeholder="0x…" pattern="0x[0-9a-fA-F]{40}"></label></div>
+      <div class="actions"><button>Применить фильтры</button><a href="#transactions">Сбросить</a></div>
+    </form>
+    ${data.items.length ? list(data.items, (operation) => `<article>
+      <h3>${escape(transactionLabels[operation.kind] || operation.kind)} · ${escape(operation.amount)} PSH</h3>
+      <p>${date(operation.time * 1000)} · <a href="${escape(adminHref('explorer', { block: operation.block, tx: operation.hash }))}">Блок ${operation.block}</a></p>
+      ${operation.order_id ? `<p>Заказ <code>${escape(operation.order_id)}</code></p>` : ''}
+      ${['program-reserve', 'program-release', 'reward'].includes(operation.kind)
+        ? `<p>Программа №${escape(operation.reference)}</p>` : ''}
+      ${operation.movements.map((entry) => `<p>${entry.delta > 0 ? '+' : '−'}${Math.abs(entry.delta)} PSH ·
+        ${escape(entry.name)} · <code>${escape(entry.address)}</code></p>`).join('')}
+      </article>`) : '<p>В этом диапазоне нет операций по выбранным фильтрам.</p>'}
+    ${data.next_cursor ? `<a href="${escape(adminHref('transactions', { ...filters, cursor: data.next_cursor }))}">Более ранние операции</a>` : ''}`;
+  content.querySelector('[data-journal-filter]').onsubmit = (event) => {
+    event.preventDefault();
+    const form = Object.fromEntries(new FormData(event.currentTarget));
+    const next = Object.fromEntries(Object.entries(form).filter(([, value]) => value));
+    navigateSection('transactions', next);
+  };
+  return content;
+}
+
+async function renderExplorer(query) {
+  const before = query.get('block');
+  const transaction = query.get('tx');
+  const args = before == null ? '' : '?' + new URLSearchParams({ before });
+  const data = await api('/network/blocks' + args);
+  const oldest = data.blocks.at(-1)?.number;
+  const content = document.createElement('div');
+  content.innerHTML = `<h2>Обозреватель блоков</h2>
+    <p class="network-context">Сеть ${data.chainId} · высота ${data.head} · контракт <code>${escape(data.contract)}</code></p>
+    <form data-block-search><div class="actions">
+      <label>Номер блока<input name="block" type="number" min="0" max="${data.head}" value="${escape(before)}" required></label>
+      <button>Перейти к блоку</button><a href="#explorer">Последние блоки</a>
+    </div></form>
+    ${list(data.blocks, (block) => `<article><h3>Блок ${block.number}</h3>
+      <p>${date(block.time * 1000)} · <code>${escape(block.hash)}</code></p>
+      ${block.txs.length ? block.txs.map((tx) => `<div class="chain-entry" ${tx.hash === transaction ? 'data-highlight' : ''}>
+        <p><b>${escape(tx.method)}</b> · ${tx.status ? 'Подтверждена' : 'Отклонена'}</p>
+        <p>${escape(tx.fromName)} · <code>${escape(tx.from)}</code></p>
+        ${tx.args ? `<p>${escape(tx.args)}</p>` : ''}
+        <p><code>${escape(tx.hash)}</code></p></div>`).join('') : '<p>Пустой блок.</p>'}
+      </article>`)}
+    ${oldest > 0 ? `<a href="${adminHref('explorer', { block: oldest - 1 })}">Более ранние блоки</a>` : ''}`;
+  content.querySelector('[data-block-search]').onsubmit = (event) => {
+    event.preventDefault();
+    navigateSection('explorer', { block: event.currentTarget.elements.block.value });
+  };
+  return content;
+}
+
 function bindCaseActions(content) {
   content.onclick = (event) => {
     const button = event.target.closest('button[data-action]');
@@ -354,10 +431,12 @@ function bindCaseActions(content) {
   };
 }
 
-async function renderSection(name) {
+async function renderSection(name, query) {
   if (name === 'events' || name === 'products') return renderCatalog(name);
   if (name === 'accounts') return renderAccounts();
   if (name === 'orders') return renderOrders();
+  if (name === 'transactions') return renderTransactions(query);
+  if (name === 'explorer') return renderExplorer(query);
   const content = document.createElement('div');
   if (name === 'overview') {
     const groups = await Promise.all(overviewItems.map(async ([key, title]) => [key, title, (await api('/' + key)).length]));
@@ -366,7 +445,8 @@ async function renderSection(name) {
     content.onclick = (click) => { if (click.target.dataset.overview) openSection(click.target.dataset.overview); };
   } else if (name === 'network') {
     const state = await api('/network');
-    content.innerHTML = `<h2>Участники, казна и сеть</h2><p><a href="/#/explorer">Обозреватель сети</a></p>
+    content.innerHTML = `<h2>Участники, казна и сеть</h2><div class="actions"><a href="#transactions">Журнал операций</a>
+      <a href="#explorer">Обозреватель блоков</a></div>
       <p>Участников в снимке: ${state.members.length}. Средства партнёра: ${state.partnerBalance} PSH.</p>
       ${list(state.members, (member) => `<article><h3>${escape(member.name)}</h3>
         <p>${escape(member.address)}</p><p>${member.balance} PSH · ${member.active ? 'Допущен' : 'Приостановлен'}</p></article>`)}`;
@@ -389,7 +469,7 @@ async function renderSection(name) {
   return content;
 }
 
-async function openSection(name) {
+async function openSection(name, query = new URLSearchParams()) {
   const version = ++sectionVersion;
   for (const button of navigation.querySelectorAll('[data-section]')) {
     if (button.dataset.section === name) button.setAttribute('aria-current', 'page');
@@ -397,7 +477,7 @@ async function openSection(name) {
   }
   section.textContent = 'Загрузка…';
   try {
-    const view = await renderSection(name);
+    const view = await renderSection(name, query);
     if (version === sectionVersion) section.replaceChildren(view);
   } catch (error) {
     if (version === sectionVersion) {
@@ -406,6 +486,19 @@ async function openSection(name) {
       message(error.message, true);
     }
   }
+}
+
+function openAdminRoute() {
+  const [name, search = ''] = location.hash.slice(1).split('?');
+  const sectionName = [...navigation.querySelectorAll('[data-section]')].some((button) => !button.hidden && button.dataset.section === name)
+    ? name : 'overview';
+  return openSection(sectionName, new URLSearchParams(search));
+}
+
+function navigateSection(name, query = {}) {
+  const hash = adminHref(name, query);
+  if (location.hash === hash) openAdminRoute();
+  else location.hash = hash;
 }
 
 function showLogin() {
@@ -419,13 +512,14 @@ function showAdmin(admin) {
   loginForm.hidden = activationForm.hidden = true;
   navigation.hidden = logout.hidden = false;
   navigation.querySelector('[data-section="accounts"]').hidden = !admin.can_manage_admins;
-  return openSection('overview');
+  return openAdminRoute();
 }
 
 navigation.onclick = (click) => {
   const name = click.target.dataset.section;
-  if (name) openSection(name);
+  if (name) navigateSection(name);
 };
+window.addEventListener('hashchange', () => { if (!navigation.hidden) openAdminRoute(); });
 loginForm.onsubmit = (event) => {
   event.preventDefault();
   perform(loginForm.querySelector('button'), async () => {

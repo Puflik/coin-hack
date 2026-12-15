@@ -76,6 +76,7 @@
     let cache = { key: null, value: null };
     let labelMap = null;
     const managedPrograms = o.managedPrograms || (async () => []);
+    const historyOrders = o.historyOrders || (async () => []);
     const getProgram = async (id) => seed.programs[id] || (await managedPrograms()).find((p) => p.id === id);
     const sessionsFor = (p) => p.sessions || attendance.schedule(p, meta.startDay);
 
@@ -609,7 +610,10 @@
       }
 
       // Журнал движений по адресу (событие Flow).
-      for (const x of await logs('Flow', [pad(me)])) {
+      const flows = await logs('Flow', [pad(me)]);
+      const payments = flows.filter(({ ev }) => N(ev.args.kind) === 2 && ev.args.delta < 0n).map((entry) => entry.tx);
+      const ordersByHash = new Map((await historyOrders(payments, lower(me))).map((order) => [order.payment_tx_hash, order]));
+      for (const x of flows) {
         const kind = FLOW[N(x.ev.args.kind)] || 'other';
         const ref = x.ev.args.ref;
         const entry = { id: x.tx + ':' + x.index, tx: x.tx, block: x.block, index: x.index, time: await blockTime(x.block), kind, delta: N(x.ev.args.delta), ref: N(ref <= BigInt(Number.MAX_SAFE_INTEGER) ? ref : 0) };
@@ -618,6 +622,11 @@
           entry.counterparty = cp;
           entry.counterpartyName = names.get(lower(cp)) || shortAddr(cp);
           entry.ref = 0;
+          const order = ordersByHash.get(entry.tx);
+          if (order && entry.delta < 0 && entry.delta === -Number(order.total_psh) && cp === partner.address) {
+            entry.kind = 'order-payment';
+            entry.orderId = order.id;
+          }
         }
         value.history.push(entry);
       }
@@ -717,6 +726,52 @@
       return { head, blocks, contract: address, chainId: CHAIN_ID, codeHash };
     }
 
+    async function financialWindow(before) {
+      const head = N(await rpc('eth_blockNumber'));
+      const last = Math.min(before ?? head, head);
+      const first = Math.max(0, last - 255);
+      const eventNames = ['Flow', 'ProgramPublished', 'ProgramClosed', 'Decision'];
+      const raw = await rpc('eth_getLogs', [{
+        address, fromBlock: hex(first), toBlock: hex(last), topics: [eventNames.map(topic)],
+      }]);
+      const entries = new Map();
+      for (const log of raw) {
+        const { name, args } = iface.parseLog(log);
+        const hash = log.transactionHash;
+        const entry = entries.get(hash) || { hash, block: N(log.blockNumber), index: 0, movements: [] };
+        entry.index = Math.max(entry.index, N(log.logIndex));
+        if (name === 'Flow') {
+          const delta = N(args.delta);
+          if (!delta) continue;
+          const kind = FLOW[N(args.kind)] || 'other';
+          entry.movements.push({ address: args.account, delta });
+          entry.kind = kind;
+          if (kind !== 'transfer') entry.reference = N(args.ref);
+        } else if (name === 'ProgramPublished' || name === 'ProgramClosed') {
+          entry.amount = N(name === 'ProgramPublished' ? args.budget : args.returned);
+          if (!entry.amount) continue;
+          entry.kind = name === 'ProgramPublished' ? 'program-reserve' : 'program-release';
+          entry.reference = N(args.id);
+        } else {
+          if (!args.executed) continue;
+          const proposal = await read('proposals', [args.id]);
+          if (N(proposal.kind) !== KIND.Mint) continue;
+          entry.kind = 'mint';
+          entry.amount = N(proposal.amount);
+          entry.reference = N(args.id);
+        }
+        entries.set(hash, entry);
+      }
+      const names = await labels();
+      for (const entry of entries.values()) {
+        const credit = entry.movements.reduce((sum, movement) => sum + Math.max(0, movement.delta), 0);
+        entry.amount ??= credit || entry.movements.reduce((sum, movement) => sum - movement.delta, 0);
+        entry.time = await blockTime(entry.block);
+        for (const movement of entry.movements) movement.name = names.get(lower(movement.address)) || shortAddr(movement.address);
+      }
+      return { entries: [...entries.values()].sort((a, b) => b.block - a.block || b.index - a.index), older: first > 0 ? first - 1 : null };
+    }
+
     return {
       address, codeHash, chainId: CHAIN_ID, roles: { council, organizer, partner, peers },
       loadMeta, ensureSetup, ensureShopPartner, status, challenge, join, broadcast, report, reportMessage,
@@ -757,7 +812,7 @@
         const receipt = await rpc('eth_getTransactionReceipt', [hash]);
         return receipt && receiptInfo(receipt);
       },
-      appeal, appeals, appealFacts, appealReview, snapshot, operatorView, operator, explorer, chainNow,
+      appeal, appeals, appealFacts, appealReview, snapshot, operatorView, operator, explorer, financialWindow, chainNow,
       nonce: async (a) => N(await rpc('eth_getTransactionCount', [ethers.getAddress(a), 'latest'])),
       abi: artifact.abi,
     };

@@ -111,6 +111,9 @@ PSH.model = (function () {
           ? { icon: 'send', type: 'transfer', title: `Перевод · ${e.counterpartyName}`, meta: 'Перевод внутри закрытой сети' }
           : { icon: 'receive', type: 'transfer', title: `Перевод от ${e.counterpartyName}`, meta: 'Перевод внутри закрытой сети' });
         break;
+      case 'order-payment':
+        Object.assign(out, { icon: 'box', type: 'purchase', title: 'Оплата заказа', meta: 'Оплата листиками', shopOrder: e.orderId });
+        break;
       case 'reward': {
         const reward = s && s.rewards.find((r) => r.tx === e.tx);
         const p = s && s.programs[e.ref];

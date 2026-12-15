@@ -184,7 +184,6 @@ PSH.uiState = PSH.uiState || {};
         ['#/inbox', 'bell', 'Уведомления', M.unreadCount() ? `${M.unreadCount()} новых` : 'всё прочитано'],
         ['#/support', 'info', 'Поддержка', 'обращения и споры'],
         ['#/operator', 'users', 'Кабинет демо-ролей', 'организатор, партнёр, совет'],
-        ['#/explorer', 'cube', 'Обозреватель блоков', `блок ${num(s.block)}`],
         ['#/about', 'shield', 'Как устроена сеть', 'контракт, роли, данные'],
       ];
       return `<div class="page page-enter">

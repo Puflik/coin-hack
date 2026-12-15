@@ -62,6 +62,7 @@ try {
   const net = require('../web/js/network.js').create({
     ethers, artifact, store: repo.store, origin, mnemonic: config.mnemonic, seed,
     attendance, managedPrograms: async () => (await management.listEventPrograms()).map((event) => programDefinition(event, attendance)),
+    historyOrders: management.ordersByPaymentHashes,
     request: (method, params) => provider.request({ method, params }),
   });
   if (initialized && await provider.request({ method: 'eth_getCode', params: [net.address, 'latest'] }) === '0x') {

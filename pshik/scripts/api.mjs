@@ -7,6 +7,7 @@ import { summary } from './integration.mjs';
 const descriptions = {
   grant: 'Начисление из казны',
   transfer: 'Перевод PSH',
+  'order-payment': 'Оплата заказа',
   reward: 'Награда за участие',
   order: 'Оплата заказа',
   'order-refund': 'Возврат за заказ',

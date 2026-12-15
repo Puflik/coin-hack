@@ -146,7 +146,6 @@ PSH.uiState = PSH.uiState || {};
             <p class="muted small mt-4">Учебная сеть с контрактом LeafEconomy работает на общем локальном сервере: блоки, подписи и квитанции настоящие,
               роли совета, организатора и партнёра исполняет демо-узел. Данные хранятся только на этом устройстве.</p>
             <div class="row gap-3 wrap mt-4">
-              <a class="btn btn--soft btn--sm" href="#/explorer">${icon('cube', 'icon--sm')} Обозреватель блоков</a>
               <a class="btn btn--ghost btn--sm" href="#/operator">${icon('users', 'icon--sm')} Кабинет демо-ролей</a>
             </div>
           </div>
@@ -753,6 +752,9 @@ PSH.uiState = PSH.uiState || {};
       } else if (e.kind === 'transfer') {
         extra = `<div class="kv mt-4"><div class="kv-row"><dt>${inTx ? 'Отправитель' : 'Получатель'}</dt><dd>${esc(e.counterpartyName)}</dd></div>
           <div class="kv-row"><dt>Адрес</dt><dd><code class="hash">${esc(fmt.short(e.counterparty))}</code></dd></div></div>`;
+      } else if (d.shopOrder) {
+        extra = `<div class="kv mt-4"><div class="kv-row"><dt>Заказ</dt>
+          <dd><a href="#/orders/${encodeURIComponent(d.shopOrder)}">Открыть заказ</a></dd></div></div>`;
       } else if (d.order != null) {
         const o = s.orders.find((x) => x.id === d.order);
         extra = o ? `<div class="kv mt-4"><div class="kv-row"><dt>Заказ</dt><dd><a href="#/orders/${o.id}">№${o.id + 1} · ${esc(M.orderTitle(o))}</a></dd></div>
@@ -774,7 +776,7 @@ PSH.uiState = PSH.uiState || {};
             ${extra}
             <div class="kv mt-6">
               <div class="kv-row"><dt>Дата</dt><dd>${esc(fmt.dateTime(e.time))} · Екатеринбург</dd></div>
-              <div class="kv-row"><dt>Блок</dt><dd><a class="num" href="#/explorer?block=${e.block}">${num(e.block)}</a></dd></div>
+              <div class="kv-row"><dt>Блок</dt><dd class="num">${num(e.block)}</dd></div>
               <div class="kv-row"><dt>Хеш операции</dt><dd><button class="linklike hash" data-action="copy-text" data-text="${esc(e.tx)}" title="Скопировать">${esc(fmt.hash(e.tx))}</button></dd></div>
               <div class="kv-row"><dt>Контракт</dt><dd><code class="hash">${esc(fmt.short(s.contract))}</code> · сеть ${s.chainId}</dd></div>
             </div>

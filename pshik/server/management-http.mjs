@@ -35,6 +35,10 @@ const rawTransaction = Type.String({ pattern: '^0x[0-9a-fA-F]+$', maxLength: 200
 const instant = int(Number.MAX_SAFE_INTEGER);
 const reportIntervals = Type.Array(Type.Tuple([instant, instant]), { minItems: 1, maxItems: 62 });
 const reportKey = text(160, 1);
+const blockNumber = Type.String({ pattern: '^\\d{1,15}$' });
+const pageLimit = Type.String({ pattern: '^(?:[1-9]|[1-4][0-9]|50)$' });
+const transactionKinds = options('transfer', 'order-payment', 'grant', 'reward', 'mint',
+  'order', 'order-refund', 'sale', 'program-reserve', 'program-release');
 const found = (value) => {
   if (!value) fail(404, 'not_found', 'Запись не найдена');
   return value;
@@ -189,6 +193,39 @@ export function managementRoutes(app, { data, repo, net, core, payments, events,
   }, (req, _reply, admin) => enqueue(() => core.adminCall(admin.id, req.body.action, { ...req.body, id: req.params.id })));
   route('GET', '/admin/network', 'admin', 'Состояние сети и существующие программы', {},
     async () => ({ status: await net.status(), ...await net.operatorView() }));
+  route('GET', '/admin/network/blocks', 'admin', 'Блоки и транзакции Ganache', { querystring: object({
+    before: Type.Optional(blockNumber), limit: Type.Optional(pageLimit),
+  }) }, (req) => {
+    const { before, limit } = req.query;
+    return net.explorer({ before: before == null ? undefined : Number(before), limit: Number(limit ?? 15) });
+  });
+  route('GET', '/admin/transactions', 'admin', 'Общий журнал движения PSH', { querystring: object({
+    cursor: Type.Optional(Type.String({ pattern: '^\\d{1,15}(?::\\d{1,15})?$' })),
+    limit: Type.Optional(pageLimit), kind: Type.Optional(transactionKinds), wallet: Type.Optional(address),
+  }) }, async (req) => {
+    const { cursor, limit, kind, wallet } = req.query;
+    const [block, index] = cursor ? cursor.split(':').map(Number) : [];
+    const size = Number(limit ?? 30);
+    const { entries, older } = await net.financialWindow(block);
+    const transfers = entries.filter((entry) => entry.kind === 'transfer').map((entry) => entry.hash);
+    const orders = new Map((await data.ordersByPaymentHashes(transfers)).map((order) => [order.payment_tx_hash, order]));
+    const matching = entries.filter((entry) => {
+      if (index != null && entry.block === block && entry.index >= index) return false;
+      if (wallet && !entry.movements.some((movement) => movement.address.toLowerCase() === wallet.toLowerCase())) return false;
+      const order = orders.get(entry.hash);
+      if (order && entry.kind === 'transfer' && entry.amount === Number(order.total_psh)
+        && entry.movements.some((movement) => movement.address.toLowerCase() === order.wallet_address && movement.delta === -entry.amount)
+        && entry.movements.some((movement) => movement.address === net.roles.partner.address && movement.delta === entry.amount)) {
+        entry.kind = 'order-payment';
+        entry.order_id = order.id;
+      }
+      return !kind || entry.kind === kind;
+    });
+    const items = matching.slice(0, size);
+    const last = items.at(-1);
+    return { items, next_cursor: matching.length > size ? `${last.block}:${last.index}`
+      : older == null ? null : String(older) };
+  });
   route('POST', '/admin/network/actions', 'admin', 'Действие с участником, казной или программой', {
     body: Type.Union([
       object({ action: Type.Literal('mint'), amount: int(1000000000, 1) }),

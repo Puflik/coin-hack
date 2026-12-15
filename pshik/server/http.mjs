@@ -43,7 +43,7 @@ const types = {
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const readCookie = (req) => /(?:^|; *)pshik_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
 const reject = (message) => { throw Error(message); };
-const publicCalls = new Set(['challenge', 'status', 'explorer', 'nonce', 'reportMessage']);
+const publicCalls = new Set(['challenge', 'status', 'nonce', 'reportMessage']);
 const loginName = (value) => {
   if (typeof value !== 'string' || !/^[a-z0-9_.-]{3,48}$/i.test(value)) reject('Логин должен содержать 3–48 латинских букв, цифр или знаков . _ -');
   return value.toLowerCase();
@@ -151,6 +151,7 @@ export async function buildHttp({ repo, data, payments, events, net, core, root,
     summary: 'Вызов учебного узла из студенческого сайта', tags: ['Студенческий сайт'], body: BrowserCall,
   } }, async (req, reply) => {
     const { method, args } = req.body;
+    if (method === 'explorer') return reply.code(403).send({ error: 'Обозреватель доступен в кабинете администратора' });
     const shape = browserArgs.get(method);
     if (shape && !Value.Check(shape, args)) reject(method === 'account' ? 'Неверный логин или пароль' : 'Проверьте параметры запроса');
     const result = await enqueue(() => call(req, reply, method, args));
