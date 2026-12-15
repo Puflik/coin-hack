@@ -1,0 +1,2 @@
+# Optional Telegram Login server
+PyJWT[crypto]>=2.12.1,<3

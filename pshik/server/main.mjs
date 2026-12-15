@@ -9,6 +9,7 @@ import ganache from 'ganache';
 import { compile } from '../scripts/compile.mjs';
 import { integration } from '../scripts/integration.mjs';
 import { connectDb } from './db.mjs';
+import { agentLedger } from '../scripts/agents/ledger.mjs';
 import { buildHttp } from './http.mjs';
 import { managementDb } from './management-db.mjs';
 import { bootstrapConfiguredAdmin } from './admin-auth.mjs';
@@ -74,7 +75,7 @@ try {
   const core = integration({ repo, net, seed });
   const payments = shopPayments(management, net);
   const events = managedEvents({ data: management, repo, net, core, attendance, seedCount: seed.programs.length });
-  server = await buildHttp({ repo, data: management, payments, events, net, core, root, origin, listenHost, port,
+  server = await buildHttp({ ledger: agentLedger(net, provider), repo, data: management, payments, events, net, core, root, origin, listenHost, port,
     logger: { level: process.env.LOG_LEVEL || 'warn' } });
   await server.app.listen({ port, host: listenHost });
 
