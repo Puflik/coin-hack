@@ -28,3 +28,12 @@ class PshikBridgeTests(unittest.IsolatedAsyncioTestCase):
         facts['paid'] = 'false'
         response = await self.client.post(url, json=facts, headers=headers)
         self.assertEqual(response.status, 400)
+
+    async def test_metrics_require_internal_token(self):
+        path = '/internal/pshik/metrics'
+        for key in ('test-token', 'admin-token'):
+            response = await self.client.post(path, headers={'Authorization': 'Bearer ' + key})
+            self.assertEqual(response.status, 401)
+        response = await self.client.post(path, headers={'Authorization': 'Bearer arbiter-token'})
+        self.assertEqual(response.headers['Cache-Control'], 'no-store')
+        self.assertEqual(await response.json(), {'source': 'stub', 'queue': None})
