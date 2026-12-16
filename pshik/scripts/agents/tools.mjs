@@ -1,3 +1,4 @@
+import { eligibleReward } from './settlement.mjs';
 import { randomUUID, createHash, timingSafeEqual } from 'node:crypto';
 import { reconcile } from './reconciliation.mjs';
 import { reject, validate } from './tool-protocol.mjs';
@@ -71,8 +72,7 @@ export function agentTools({repo,ledger,core},reader) {
       return {minimum_seconds:attendance.MIN_SECONDS,hourly_rate:e.hourly_rate,rounding:'floor_total_seconds'};
     const facts=await reader.facts(input);
     const paid=facts.payments?.confirmed===true;
-    const eligible=!facts.flags.length && !paid && r.status==='pending' && !e.paid &&
-      r.seconds>=attendance.MIN_SECONDS && e.expected>0 && e.expected===r.expected && e.hourly_rate===facts.roles.rate;
+    const eligible=eligibleReward(r,e,facts);
     let direct=role==='issuer' || isReceiptClaim(c.text);
     if (!direct && isUnclearReceiptQuery(c.text)) {
       const thread=await readThread(repo,input);

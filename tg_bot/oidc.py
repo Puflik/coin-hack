@@ -39,6 +39,12 @@ def verify_id(token: str, keys: list[dict], client_id: str) -> dict:
     return claims
 
 
+class LoginFailure(ValueError):
+    def __init__(self, stage):
+        self.stage = stage
+        super().__init__(stage)
+
+
 class TelegramLogin:
     def __init__(self, http: ClientSession, client_id: str, secret: str, callback: str):
         self.http = http
@@ -65,22 +71,30 @@ class TelegramLogin:
                   "redirect_uri": self.callback, "code_verifier": verifier},
         ) as response:
             if response.status != 200:
-                raise ValueError
+                raise LoginFailure("token_http")
             result = await response.json()
+        if not isinstance(result, dict) or result.get("error") or not isinstance(result.get("id_token"), str):
+            error = result.get("error") if isinstance(result, dict) else None
+            raise LoginFailure(error if error in ("invalid_grant", "invalid_client", "invalid_request") else "token_response")
         token = result["id_token"]
         kid = jwt.get_unverified_header(token)["kid"]
         if time.monotonic() >= self.refresh_at or not any(k.get("kid") == kid for k in self.keys):
             async with self.http.get(ISSUER + "/.well-known/jwks.json", allow_redirects=False) as response:
                 if response.status != 200:
-                    raise ValueError
+                    raise LoginFailure("jwks_http")
                 keys = (await response.json())["keys"]
                 if not isinstance(keys, list) or not all(isinstance(k, dict) for k in keys):
                     raise ValueError
                 self.keys = keys
                 self.refresh_at = time.monotonic() + 300
-        claims = verify_id(token, self.keys, self.client_id)
+        try:
+            claims = verify_id(token, self.keys, self.client_id)
+        except (jwt.PyJWTError, ValueError, TypeError, KeyError) as exc:
+            raise LoginFailure("signature_or_claims_" + type(exc).__name__) from None
         # When the issuer narrows the requested scope, respect the returned permissions.
         if "scope" in result:
-            notify = notify and "telegram:bot_access" in result["scope"].split()
+            scope = result["scope"]
+            granted = scope.split() if isinstance(scope, str) else scope if isinstance(scope, list) else []
+            notify = notify and "telegram:bot_access" in granted
         name = claims.get("name") or claims.get("preferred_username") or ""
         return Identity(claims["id"], str(name)[:80], notify)

@@ -43,8 +43,8 @@ try {
   const imported = await repo.getSetting('legacy_imported');
   const hasIdentity = fs.existsSync(path.join(data, 'chain-identity.json'));
   const legacy = !imported || !hasIdentity ? readLegacy(data) : undefined;
-  const ledger = path.join(data, 'ledger');
-  const hasLedger = fs.existsSync(ledger) && fs.readdirSync(ledger).length > 0;
+  const ledgerDir = path.join(data, 'ledger');
+  const hasLedger = fs.existsSync(ledgerDir) && fs.readdirSync(ledgerDir).length > 0;
   if (legacy?.meta && !hasLedger) throw Error('Для импорта kv.json нужен соответствующий каталог ledger');
   const storedMode = await repo.getSetting('network_mode');
   const mode = demoSeed ? 'demo' : 'clean';
@@ -62,7 +62,7 @@ try {
   if (initialized && !hasLedger) throw Error('PostgreSQL содержит данные сети. Восстановите соответствующий каталог ledger');
   if (!initialized && !bootstrapping) await repo.setSetting('chain_bootstrap', true);
   provider = ganache.provider({
-    database: { dbPath: ledger },
+    database: { dbPath: ledgerDir },
     logging: { quiet: true },
     wallet: { mnemonic: config.mnemonic, totalAccounts: 8 },
     chain: { chainId: 734903, networkId: 734903, hardfork: 'berlin', time: new Date(config.time) },
@@ -80,10 +80,11 @@ try {
   await net.ensureSetup();
   await net.ensureShopPartner();
   if (!initialized) await repo.setSetting('chain_ready', true);
-  const core = integration({ repo, net, seed });
+  const ledger = agentLedger(net, provider);
+  const core = integration({ repo, net, seed, ledger, data:management });
   const payments = shopPayments(management, net);
   const events = managedEvents({ data: management, repo, net, core, attendance, seedCount: seed.programs.length });
-  server = await buildHttp({ ledger: agentLedger(net, provider), repo, data: management, payments, events, net, core, root, origin, listenHost, port,
+  server = await buildHttp({ ledger, repo, data: management, payments, events, net, core, root, origin, listenHost, port,
     logger: { level: process.env.LOG_LEVEL || 'warn' } });
   await server.app.listen({ port, host: listenHost });
 
@@ -105,6 +106,8 @@ try {
   const timers = [
     periodic(core.runReview, 1000),
     periodic(() => server.enqueue(() => core.recoverPayouts((error, id) => server.app.log.warn({ err: error, id }, 'Выплата ожидает сверки'))), 15000),
+    periodic(() => server.enqueue(() => core.reconcileClaims((_error,id) =>
+      server.app.log.warn({id}, 'Повторная сверка обращения отложена'))), 15000),
     periodic(repo.purgeExpiredLogin, 60000),
     periodic(management.purgeExpired, 60000),
     periodic(() => server.enqueue(payments.recover), 5000),

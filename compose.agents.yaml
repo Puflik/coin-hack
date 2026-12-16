@@ -13,6 +13,7 @@ services:
   pshik:
     environment:
       PSH_ARBITER_URL: ""
+      PSH_REVIEW_MODE: roles
       PSH_ARBITER_MCP_TOKEN: ${PSH_ARBITER_MCP_TOKEN:-}
       PSH_ISSUER_TOKEN: ${PSH_ISSUER_TOKEN:-}
       PSH_AUDITOR_TOKEN: ${PSH_AUDITOR_TOKEN:-}

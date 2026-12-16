@@ -94,3 +94,50 @@ class RewardAlerts(unittest.IsolatedAsyncioTestCase):
         await press(1,1)
         self.assertEqual(state.set_data.await_count, 1)
         self.backend.create_report.assert_not_awaited()
+
+    async def test_saved_notifications_follow_one_binding_only(self):
+        from tg_bot.backend import Subscription
+        self.backend.durable_alerts = True
+        self.backend.binding.return_value = "first"
+        self.backend.subscriptions.return_value = [
+            Subscription(uid=101, binding_id="first", subscriptions={
+                "rewards":[reward(1).tx], "reviews":["token"], "followed":["case"],
+            })]
+        w = RewardWatcher(self.bot, self.backend)
+        await w.restore()
+        self.assertIn((101,"case"), w.followed)
+        self.backend.get_history.return_value = History(items=[reward(2), reward(1)])
+        await w.check(101)
+        self.bot.send_message.assert_awaited_once()
+        saved = self.backend.save_alerts.await_args.args[-1]
+        self.assertIn(reward(2).tx,saved["rewards"])
+        self.backend.subscriptions.return_value[0].subscriptions=saved
+        w = RewardWatcher(self.bot, self.backend)
+        await w.restore()
+        await w.check(101)
+        self.bot.send_message.assert_awaited_once()
+        self.backend.binding.return_value = "second"
+        self.backend.get_history.return_value = History(items=[reward(3)])
+        await w.check(101)
+        self.bot.send_message.assert_awaited_once()
+        self.assertFalse(w.seen or w.reviewers or w.followed)
+
+    async def test_cursor_survives_empty_pages_and_resumes_after_partial_delivery(self):
+        backend = self.backend
+        backend.durable_alerts = backend.reward_cursor = True
+        backend.binding.return_value = "current"
+        backend.reward_page.side_effect = [
+            History(items=[reward(1)]), History(items=[]),
+            History(items=[reward(3),reward(2)]), History(items=[reward(3)]),
+        ]
+        watcher = RewardWatcher(self.bot, backend)
+        await watcher.enable(101)
+        await watcher.check(101)
+        self.assertEqual(watcher.seen[101], {reward(1).tx})
+        self.bot.send_message.side_effect = [None, TimeoutError, None]
+        await watcher.check(101)
+        self.assertEqual(watcher.seen[101], {reward(2).tx})
+        await watcher.check(101)
+        backend.reward_page.assert_awaited_with(101, after=reward(2).tx)
+        self.assertEqual(watcher.seen[101], {reward(3).tx})
+        self.assertEqual(backend.save_alerts.await_args.args[-1]['rewards'], [reward(3).tx])

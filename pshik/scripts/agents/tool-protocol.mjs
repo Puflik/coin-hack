@@ -51,6 +51,9 @@ const registry = {
   ],
 };
 
+registry.legacy = registry.arbiter.filter(t =>
+  ['list_cases','get_evidence','submit_recommendation'].includes(t.name));
+
 export function reject(code, status = 400) {
   throw Object.assign(new Error(code), { code, status });
 }
@@ -86,7 +89,7 @@ export function respond(role, request, invoke) {
   if (id === undefined) return;
   if (method === 'initialize') return result({
     protocolVersion: '2025-06-18', capabilities: { tools: {} },
-    serverInfo: { name: 'pshik-' + role, version: '2.0.0' },
+    serverInfo: { name: 'pshik-' + (role === 'legacy' ? 'arbiter' : role), version: role === 'legacy' ? '1.0.0' : '2.0.0' },
   });
   if (method === 'ping') return result({});
   if (method === 'tools/list') return result({ tools: toolsFor(role) });

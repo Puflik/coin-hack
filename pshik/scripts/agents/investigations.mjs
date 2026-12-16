@@ -1,6 +1,6 @@
 import { dispatcher } from './dispatch.mjs';
 import { digest, inspect, participantCase, revisionOf } from './analysis.mjs';
-import { disputeQuestion, isUnclearReceiptQuery } from './intent.mjs';
+import { disputeQuestion, isUnclearReceiptQuery, isReceiptClaim } from './intent.mjs';
 import { reject } from './tool-protocol.mjs';
 
 export const revisionKey = id => 'agent:conversation:v1:'+id;
@@ -9,9 +9,20 @@ export const open = c => participantCase(c) && Number.isSafeInteger(c.program) &
 // A participant may reply before the operator confirms the very same signed
 // timesheet. Only bridge that one transition. Never reuse an organizer answer,
 // a stale button token or a reply about another version of the facts.
+export function pendingBasis({c,r}) {
+  if (!r?.signature) return;
+  return digest([c.id,c.address,c.text,c.ref,c.program,c.evidence?.revision,
+    r.key,r.address,r.signature,r.submittedAt,r.role,r.intervals,r.seconds,r.expected]);
+}
+
 export async function readThread(db,{c,r,revision}) {
   const row=await db.getSetting(revisionKey(c.id));
   if (!row || row.revision===revision) return row ?? null;
+  // A verified payment can arrive after a participant clarifies non-receipt.
+  // Never carry over an organizer's answer or issue a button for the old version.
+  if (r?.status==='paid' && open(c) && row.pendingBasis && row.pendingBasis===pendingBasis({c,r}) &&
+      isUnclearReceiptQuery(c.text) && isReceiptClaim(row.text))
+    return {revision,text:row.text,received:row.received};
   const e=c.evidence;
   if (!e || !r || !open(c) || c.status!=='in_review' || !r.signature ||
       e.program!==c.program || e.key!==r.key || e.signature!==r.signature ||

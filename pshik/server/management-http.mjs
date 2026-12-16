@@ -1,3 +1,5 @@
+import { canIssue, preview, confirmDraft, importLocal } from './issuer-intake.mjs';
+import { verifyMessage } from 'ethers';
 import { randomUUID } from 'node:crypto';
 import { Type } from '@sinclair/typebox';
 import { adminAuth, adminLoginPattern } from './admin-auth.mjs';
@@ -97,12 +99,56 @@ export function managementRoutes(app, { data, repo, net, core, payments, events,
   route('DELETE', '/admin/accounts/:id', 'managers', 'Отключить администратора', byId(),
     (req) => data.disableAdmin(req.params.id));
 
+  const unlinkMessage = (owner, link) =>
+    [primaryOrigin, 'Отвязать Telegram от кошелька ' + owner, 'Привязка ' + link.binding_id].join('\n');
+  route('GET', '/student/telegram', 'student', 'Статус привязки Telegram', {}, async (_req, _reply, owner) => {
+    const link = await repo.telegramStatus(owner);
+    return link ? { linked: true, suffix: link.uid.slice(-4), message: unlinkMessage(owner, link) } : { linked: false };
+  });
+  route('POST', '/student/telegram/unlink', 'student', 'Отвязать Telegram по подписи и завершить сессии',
+    hasBody(object({ signature: text(132, 132) })), (req, _reply, owner) => enqueue(() => repo.transaction(async tx => {
+      if (req.headers.origin !== primaryOrigin || !await tx.lockWallet(owner)) fail(403,'forbidden');
+      const link = await tx.telegramStatus(owner);
+      if (!link || (await tx.sessionOwner(readCookie(req)))?.toLowerCase() !== owner) fail(409,'link_changed');
+      let signer;
+      try { signer = verifyMessage(unlinkMessage(owner, link), req.body.signature); } catch { fail(422,'invalid_signature'); }
+      if (signer.toLowerCase() !== owner) fail(403,'invalid_signature');
+      if (!await tx.unlinkTelegram(owner, link.binding_id)) fail(409,'link_changed');
+      return { linked: false };
+    })));
+  route('PUT', '/admin/events/:id/reviewers', 'managers', 'Назначить или снять организатора Telegram',
+    byId(object({ uid: Type.String({pattern:'^[1-9][0-9]{0,15}$'}), enabled: Type.Boolean() })),
+    (req, _reply, admin) => enqueue(async () => {
+      const event = found(await data.getEvent(req.params.id, true));
+      if (event.chain_program_id == null || !Number.isSafeInteger(Number(req.body.uid))) fail(422,'invalid_assignment');
+      if (!await repo.assignReviewer(event.chain_program_id, req.body.uid, admin.id, req.body.enabled))
+        fail(404, 'reviewer_not_found', 'Проверьте Telegram ID и привязку участника');
+      return { enabled: req.body.enabled };
+    }));
   route('GET', '/events', 'public', 'Опубликованные мероприятия', {}, async () => (await data.listEvents(false)).map(studentEvent));
   route('GET', '/events/:id', 'public', 'Карточка мероприятия и места по ролям', byId(),
     async (req) => events.view(found(await data.getEvent(req.params.id))));
   route('GET', '/admin/events', 'admin', 'Список мероприятий', {}, () => data.listEvents(true));
   route('GET', '/admin/events/:id', 'admin', 'Карточка мероприятия, участники, табели и резерв', byId(),
-    (req) => events.adminDetails(req.params.id));
+    async (req, _reply, admin) => {
+      const event = await events.adminDetails(req.params.id);
+      if (admin.can_manage_admins && event.chain_program_id != null)
+        event.reviewers = await repo.eventReviewers(event.chain_program_id);
+      event.can_issue = canIssue(admin,event);
+      return event;
+    });
+  route('POST','/admin/events/:id/issuer/import','admin','Прочитать Excel или голосовой файл локально',
+    byId(object({kind:options('xlsx','voice'),encoded:text(800000,1)})),async (req,_reply,admin)=>{
+      const event=found(await data.getEvent(req.params.id,true));
+      if (!canIssue(admin,event)) fail(403,'event_access_required');
+      return importLocal(req.body.kind,req.body.encoded);
+    });
+  route('POST','/admin/events/:id/issuer/preview','admin','Рассчитать заявки по подписанным табелям',
+    byId(object({text:text(10000,1)})),async (req,_reply,admin)=>
+      preview(admin,await events.adminDetails(req.params.id),req.body.text));
+  route('POST','/admin/events/:id/issuer/confirm','admin','Передать проверенный табель эмитенту без выплаты',
+    byId(object({reason:text(400,1),expires:instant,token})),(req,_reply,admin)=>enqueue(async ()=>
+      confirmDraft(events,admin,await events.adminDetails(req.params.id),req.body)));
   async function saveEvent(req, reply, admin, create = false) {
     const event = await enqueue(() => events.save(create ? null : req.params.id, req.body, admin.id));
     return reply.code(event.chain_pending ? 202 : create ? 201 : 200).send(event);
@@ -187,9 +233,12 @@ export function managementRoutes(app, { data, repo, net, core, payments, events,
     (req, _reply, admin) => enqueue(() => events.attendanceAction(admin.id, 'reject', req.body.key, req.body.reason)));
   route('GET', '/admin/cases', 'admin', 'Обращения и результаты арбитража', {},
     (_req, _reply, admin) => core.adminCall(admin.id, 'list'));
+  route('PUT','/admin/cases/:id/authorization','admin','Разрешить или отменить восполнение пропущенной выплаты на 24 часа',
+    byId(object({revision:uuid,enabled:Type.Boolean()})),(req,_reply,admin)=>enqueue(()=>
+      core.adminCall(admin.id,'authorizeMissing',{id:req.params.id,...req.body})));
   route('POST', '/admin/cases/:id/actions', 'admin', 'Действие по обращению', {
     params: object({ id: text(100, 1) }),
-    body: object({ action: options('confirm', 'manual', 'approve'), key: Type.Optional(text(160, 1)) }),
+    body: object({ action: options('confirm', 'manual', 'approve', 'resolve'), reason: Type.Optional(text(400,1)), key: Type.Optional(text(160, 1)) }),
   }, (req, _reply, admin) => enqueue(() => core.adminCall(admin.id, req.body.action, { ...req.body, id: req.params.id })));
   route('GET', '/admin/network', 'admin', 'Состояние сети и существующие программы', {},
     async () => ({ status: await net.status(), ...await net.operatorView() }));
@@ -229,7 +278,6 @@ export function managementRoutes(app, { data, repo, net, core, payments, events,
   route('POST', '/admin/network/actions', 'admin', 'Действие с участником, казной или программой', {
     body: Type.Union([
       object({ action: Type.Literal('mint'), amount: int(1000000000, 1) }),
-      object({ action: Type.Literal('grant'), address, amount: int(1000000000, 1) }),
       object({ action: options('suspend', 'restore'), address }),
       object({ action: options('closeProgram', 'issue', 'refund'), id: int(1000000000) }),
     ]),

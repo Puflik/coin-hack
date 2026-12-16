@@ -118,7 +118,8 @@ export async function buildHttp({ ledger, repo, data, payments, events, net, cor
     }
     if (method === 'operator' || method === 'operatorView') {
       if (!owner || !await core.admin(owner)) reject('Требуется аккаунт администратора');
-      if (method === 'operator' && args[0] === 'settle') reject('Подтвердите табель и получите рекомендацию арбитра');
+      if (method === 'operator' && ['settle','resolveAppeal','grant','reject'].includes(args[0]))
+        reject('Используйте табели и заявки эмитента в админке');
       if (method === 'operator' && args[0] === 'closeProgram') await events.guardLegacyClose(args[1]?.id);
       if (method === 'operatorView') return { ...(await net.operatorView()), cases: await core.adminCall(owner, 'list') };
       return net[method](...args);
@@ -186,10 +187,19 @@ export async function buildHttp({ ledger, repo, data, payments, events, net, cor
     }, handler: rest });
   }
 
+  const selection = Type.Array(Type.String({pattern:'^[a-zA-Z0-9._-]{1,70}$'}), {maxItems:128});
+  addRest('GET','subscriptions',{summary:'Активные подписки бота'});
+  addRest('GET','subscriptions/rewards',{summary:'Дочитать награды после квитанции или проверить одну операцию',
+    querystring:Type.Object({telegram_user_id:Text,after:Type.Optional(Type.String({pattern:'^(start|0x[0-9a-f]{64})$'})),
+      tx:Type.Optional(Type.String({pattern:'^0x[0-9a-f]{64}$'}))})});
+  addRest('GET','subscriptions/current',{querystring:Type.Object({telegram_user_id:Text})});
+  addRest('POST','subscriptions',{body:Type.Object({...PrivateChat, binding_id:Type.String({format:'uuid'}),
+    state:Type.Object({rewards:Type.Optional(selection), reviews:Type.Optional(selection),
+      followed:Type.Optional(selection)}, {additionalProperties:false})})});
   addRest('GET', 'wallet/balance', { querystring: TelegramQuery });
   addRest('GET', 'wallet/history', { querystring: TelegramQuery });
   addRest('GET', 'reports', { querystring: Type.Object({ ...TelegramQuery.properties,
-    report_id: Type.Optional(Text), reply_code: Type.Optional(Text) }) });
+    page: Type.Optional(Text), report_id: Type.Optional(Text), reply_code: Type.Optional(Text) }) });
   addRest('GET', 'reports/programs', { querystring: TelegramQuery });
   addRest('POST', 'reports/reply', { body: Type.Object({ ...PrivateChat, id: Text, revision: Text, text: Text }) });
   for (const suffix of ['reviews', 'reviews/answered', 'reviews/checks'])
@@ -227,7 +237,7 @@ export async function buildHttp({ ledger, repo, data, payments, events, net, cor
       throw error;
     }
   });
-  addRest('POST', 'links', { body: Type.Object({ ...PrivateChat, code: Text }) });
+  addRest('POST', 'links', { deprecated:true, body: Type.Object({ ...PrivateChat, code: Text }) });
   addRest('POST', 'demo/arbiter/chat', { body: Type.Object({ ...PrivateChat, question: Text,
     context: Type.Optional(Type.Union([JsonObject, Type.Null()])) }) });
   addRest('GET', 'arbiter/cases');

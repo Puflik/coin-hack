@@ -197,6 +197,7 @@ async def reviews(message: Message, backend, watcher, command: CommandObject):
     if command.command == "reviews_off":
         if watcher:
             watcher.reviewers.pop(uid, None)
+            await watcher.persist(uid)
         await message.answer("Уведомления о спорах отключены.")
         return
     answered = command.command == "reviewed"
@@ -215,7 +216,8 @@ async def reviews(message: Message, backend, watcher, command: CommandObject):
         return
     if command.command == "reviews_on" and watcher:
         watcher.reviewers[uid] = {c.token for c in batch.items}
-        await message.answer("Новые споры будут приходить до перезапуска бота. Отключить — /reviews_off")
+        await watcher.persist(uid)
+        await message.answer("Уведомления о новых спорах включены. Отключить — /reviews_off")
     name = "reviewed" if answered else "reviews"
     if batch.incomplete:
         await message.answer(f"Часть данных временно недоступна. Повторите /{name} {page} позже.")
@@ -293,6 +295,7 @@ async def follow_button(query: CallbackQuery, backend, watcher):
     key = (uid, report_id)
     if key in watcher.followed:
         watcher.followed.discard(key)
+        await watcher.persist(uid)
         await query.answer("Уведомление отменено.")
         return
     try:
@@ -308,4 +311,5 @@ async def follow_button(query: CallbackQuery, backend, watcher):
         await m.answer(ADVICE.get(batch.items[0].team_advice, "Проверьте «Мои обращения»."))
         return
     watcher.followed.add(key)
-    await query.answer("Уведомление включено до перезапуска бота. Нажмите ещё раз для отмены.", show_alert=True)
+    await watcher.persist(uid)
+    await query.answer("Уведомление включено. Нажмите ещё раз для отмены.", show_alert=True)

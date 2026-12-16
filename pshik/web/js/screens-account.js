@@ -182,7 +182,6 @@ PSH.uiState = PSH.uiState || {};
         ['#/orders', 'box', 'Мои заказы', 'адреса выдачи'],
         ['#/activity', 'doc', 'История операций', `${s.history.length} записей`],
         ['#/inbox', 'bell', 'Уведомления', M.unreadCount() ? `${M.unreadCount()} новых` : 'всё прочитано'],
-        ['/telegram/login', 'send', 'Подключить Telegram', 'баланс и обращения в боте'],
         ['#/support', 'info', 'Поддержка', 'обращения и споры'],
         ['#/operator', 'users', 'Кабинет демо-ролей', 'организатор, партнёр, совет'],
         ['#/about', 'shield', 'Как устроена сеть', 'контракт, роли, данные'],
@@ -209,6 +208,7 @@ PSH.uiState = PSH.uiState || {};
               <div class="kv-row"><dt>Сеть</dt><dd>${esc(PSH.seed.networkName)} · ${s.chainId}</dd></div>
             </div>
           </div>
+          <div class="card mt-4" data-telegram-status aria-live="polite">Проверяем Telegram…</div>
           <div class="menu-list mt-6">${menu.map(([href, ic, t, sub]) => `<a class="menu-item" href="${href}">${icon(ic)}<span class="grow"><b>${t}</b><span class="muted small" style="display:block">${esc(sub)}</span></span><span class="menu-item__chev">${icon('chevronRight')}</span></a>`).join('')}</div>
           <h2 class="mt-8 mb-4">Ключ и данные</h2>
           <div class="card">
@@ -228,6 +228,36 @@ PSH.uiState = PSH.uiState || {};
           </div>
         </div>
       </div>`;
+    },
+    mount(root) {
+      const area = root.querySelector('[data-telegram-status]');
+      const endpoint = '/api/v1/student/telegram';
+      fetch(endpoint, {cache:'no-store'}).then(async response => {
+        if (!response.ok) throw Error();
+        const state = await response.json();
+        if (!area.isConnected) return;
+        if (!state.linked) {
+          area.innerHTML = '<a class="btn btn--soft" href="/telegram/login">Подключить Telegram</a>';
+          return;
+        }
+        area.innerHTML = '<p>Telegram подключён · ID …' + esc(state.suffix) + '</p>' +
+          '<button class="btn btn--ghost" type="button">Отвязать или сменить аккаунт</button>';
+        area.querySelector('button').onclick = () => PSH.ui.signFlow({
+          title:'Отвязать Telegram?', danger:true, confirm:'Подписать и отвязать',
+          note:'Уведомления и доступ через бота отключатся. Для подключения другого аккаунта войдите в кошелёк заново.',
+          run:async () => {
+            const signature = await PSH.wallet.signMessage(state.message);
+            const result = await fetch(endpoint + '/unlink',{method:'POST', headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({signature})});
+            if (!result.ok) throw Error('Привязка изменилась. Обновите профиль и повторите.');
+            return result.json();
+          },
+          success:() => '<h3>Telegram отключён</h3><a href="#/login">Войти в кошелёк</a>',
+          after:() => { PSH.wallet.lock(); location.hash = '#/login'; location.reload(); },
+        });
+      }).catch(() => {
+        if (area.isConnected) area.innerHTML = 'Статус Telegram недоступен. <a href="/telegram/login">Открыть подключение</a>';
+      });
     },
   };
 

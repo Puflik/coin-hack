@@ -12,6 +12,7 @@ from aiohttp import ClientSession, ClientTimeout, DummyCookieJar, web
 
 from .backend import BackendError, LinkRejected
 from .handlers import greet_linked
+from .pairing import Pairings
 from .oidc import Identity, TelegramLogin
 
 TTL = 300
@@ -69,7 +70,7 @@ async def protect(request, handler):
     return response
 
 
-def create_login_app(origin: str, provider, link, welcome, username: str):
+def create_login_app(origin: str, provider, link, welcome, username: str, pairings=None):
     app = web.Application(middlewares=[protect], client_max_size=2048)
     pending: dict[str, Attempt] = {}
     bot_link = f'<a href="https://t.me/{escape(username)}">Открыть бота</a>'
@@ -86,13 +87,47 @@ def create_login_app(origin: str, provider, link, welcome, username: str):
             return None
         return pending.pop(key)
 
+    alternative = (
+        '<form method="post" action="/telegram/pair"><button>Подключить через бота</button></form>'
+        if pairings is not None else ""
+    )
+
+    async def pair(request):
+        if request.headers.get("Origin") != origin or not wallet(request):
+            return restart()
+        browser = secrets.token_urlsafe(32)
+        key = pairings.create(digest(wallet(request)), digest(browser))
+        if not key:
+            raise web.HTTPTooManyRequests()
+        response = page("Подключить через бота", (
+            '<p>Откройте бота, нажмите «Старт» и подтвердите запрос. Затем вернитесь в эту вкладку в течение пяти минут.</p>'
+            f'<a target="_blank" rel="noopener noreferrer" href="https://t.me/{escape(username)}?start=pair_{key}">Открыть бота</a>'
+            '<form method="post" action="/telegram/check">'
+            f'<input type="hidden" name="key" value="{key}"><button>Проверить аккаунт</button></form>'
+        ))
+        response.set_cookie(FLOW, browser, secure=True, httponly=True, samesite="Lax", path="/telegram/", max_age=TTL)
+        return response
+
+    async def check(request):
+        if request.headers.get("Origin") != origin or not wallet(request):
+            return restart()
+        key = (await request.post()).get("key", "")
+        item = pairings.get(key)
+        if not item or item.session != digest(wallet(request)) or item.browser != digest(request.cookies.get(FLOW, "")):
+            return restart()
+        if not item.accepted:
+            return page("Ждём подтверждения в боте", '<form method="post" action="/telegram/check">'
+                        f'<input type="hidden" name="key" value="{key}"><button>Проверить аккаунт</button></form>')
+        pairings.items.pop(key)
+        return review(Attempt(item.expires, item.session, item.browser, "", False), Identity(item.candidate, item.name, False))
+
     async def landing(request):
         return page("Подключить Telegram", (
             '<p>Откройте эту страницу в браузере, где вы вошли в свой кошелёк. '
             'Подтвердите аккаунт у Telegram. Код в чат отправлять не нужно.</p>'
             '<form method="post" action="/telegram/start"><label><input type="checkbox" '
-            'name="notify" value="yes"> Получать приветствие и уведомления о начислениях до перезапуска бота</label>'
-            '<button>Подключить Telegram</button></form>'
+            'name="notify" value="yes"> Получать приветствие и уведомления о начислениях</label>'
+            '<button>Подключить Telegram</button></form>' + alternative
         ))
 
     async def start(request):
@@ -121,7 +156,21 @@ def create_login_app(origin: str, provider, link, welcome, username: str):
             return restart()
         if not 0 < len(query["code"]) <= 2048:
             return restart()
-        identity = await provider.exchange(query["code"], attempt.verifier, attempt.notify)
+        try:
+            identity = await provider.exchange(query["code"], attempt.verifier, attempt.notify)
+        except Exception as exc:
+            stage = getattr(exc, "stage", "exchange")
+            logger.warning("Telegram Login failed at %s (%s)", stage, type(exc).__name__)
+            return page("Telegram не подтвердил вход",
+                        "Попробуйте ещё раз в том же браузере или подключитесь через бота. "
+                        '<a href="/telegram/login">Повторить вход</a>' + alternative, 502)
+        return review(attempt, identity)
+
+    def review(attempt, identity):
+        for key in [k for k, v in pending.items() if v.expires <= time.monotonic()]:
+            del pending[key]
+        if len(pending) >= 1024 or attempt.expires <= time.monotonic():
+            return restart()
         ticket = secrets.token_urlsafe(32)
         pending[ticket] = Attempt(attempt.expires, attempt.session, attempt.browser, "", attempt.notify, identity)
         # The wallet session cookie is SameSite=Strict and absent on a cross-site redirect.
@@ -160,6 +209,9 @@ def create_login_app(origin: str, provider, link, welcome, username: str):
         response.del_cookie(FLOW, path="/telegram/", secure=True, httponly=True, samesite="Lax")
         return response
 
+    if pairings is not None:
+        app.router.add_post("/telegram/pair", pair)
+        app.router.add_post("/telegram/check", check)
     app.router.add_get("/telegram/login", landing)
     app.router.add_post("/telegram/start", start)
     app.router.add_get("/telegram/callback", callback, allow_head=False)
@@ -199,7 +251,8 @@ async def login_server(bot, backend, settings, watcher):
                     logger.warning("Не удалось включить уведомления. Доступна команда /notify_on.")
             return delivered
 
-        runner = web.AppRunner(create_login_app(origin, provider, link, welcome, me.username), access_log=None)
+        backend.pairings = Pairings()
+        runner = web.AppRunner(create_login_app(origin, provider, link, welcome, me.username, backend.pairings), access_log=None)
         await runner.setup()
         try:
             await web.TCPSite(runner, "127.0.0.1", settings.login_port).start()

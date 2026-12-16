@@ -45,6 +45,9 @@ export function createApi({ repo, net, core, ledger, data, env = process.env }) 
     const tool = /^agents\/(issuer|auditor|arbiter)\/tools\/([a-z_]+)$/.exec(route);
     if (tool) {
       authorize(req,tool[1],env);
+      if (env.PSH_ARBITER_URL && env.PSH_REVIEW_MODE !== 'roles' &&
+          ['submit_recommendation','escalate_case','submit_reward_proposal'].includes(tool[2]))
+        fail(409,'legacy_reviewer_active');
       if (req.method !== 'POST') fail(405,'method_not_allowed');
       return [200,await invoke(tool[1],tool[2],body)];
     }
@@ -63,16 +66,25 @@ export function createApi({ repo, net, core, ledger, data, env = process.env }) 
       if (!c.evidence) fail(409, 'attendance_required');
       if (!m[2] && req.method === 'GET') return ok(evidence(c));
       if (!m[2] || req.method !== 'POST') fail(405, 'method_not_allowed');
+      if (env.PSH_REVIEW_MODE === 'roles' || (!env.PSH_ARBITER_URL && env.PSH_ARBITER_MCP_TOKEN))
+        fail(409,'role_reviewers_active');
+      if (env.PSH_ARBITER_URL) fail(409,'legacy_reviewer_active');
       return ok(await core.recordRecommendation(c.id, body));
     }
 
     // ---- Бот/кошелёк ----
     const post = req.method === 'POST';
+    if (req.method==='GET' && route==='subscriptions') return ok({items:await repo.enabledAlerts()});
     const id = post ? body.telegram_user_id : Number(url.searchParams.get('telegram_user_id'));
     if (!validId(id) || (post && body.chat_id !== id)) fail(422, 'invalid_report');
     if (post && route === 'links') fail(503, 'telegram_link_unavailable');
     const owner = await repo.linkedWallet(id);
     if (!owner) fail(404, 'wallet_not_found');
+    if (req.method==='GET' && route==='subscriptions/current') return ok(await repo.alertBinding(id));
+    if (post && route==='subscriptions') {
+      if (!await repo.saveAlerts(id,body.binding_id,body.state)) fail(409,'link_changed');
+      return ok({linked:true});
+    }
     const limit = (max) => {
       const value = Number(url.searchParams.get('limit') ?? max);
       if (!Number.isInteger(value) || value < 1) fail(422, 'invalid_limit');
@@ -91,6 +103,19 @@ export function createApi({ repo, net, core, ledger, data, env = process.env }) 
           .map(p=>({id:p.id,title:p.title.slice(0,160)}))});
       }
       if (route === 'reports') return ok(await threads.reports(id,owner,url.searchParams,limit(3)));
+      if (route === 'subscriptions/rewards') {
+        const snap=await net.snapshot(owner);
+        await threads.linked(repo,id,owner);
+        const rewards=snap.history.filter(row=>row.kind==='reward' && row.delta>0);
+        const after=url.searchParams.get('after'), tx=url.searchParams.get('tx');
+        if (tx && after) fail(422,'invalid_cursor');
+        if (tx) return ok({items:rewards.filter(row=>row.tx===tx).map(historyItem)});
+        if (!after) return ok({items:rewards.slice(0,1).map(historyItem)});
+        const end=after==='start'?rewards.length:rewards.findIndex(row=>row.tx===after);
+        if (end<0) fail(409,'reward_cursor_missing');
+        // Serve the oldest unread page, still ordered newest first like wallet/history.
+        return ok({items:rewards.slice(Math.max(0,end-10),end).map(historyItem)});
+      }
       if (route === 'wallet/balance' || route === 'wallet/history') {
         const snap = await net.snapshot(owner);
         await threads.linked(repo,id,owner);

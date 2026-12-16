@@ -1,6 +1,6 @@
 import { summary } from '../integration.mjs';
 import { digest } from './analysis.mjs';
-import { open, subject, revisionKey, readThread } from './investigations.mjs';
+import { open, subject, revisionKey, readThread, pendingBasis } from './investigations.mjs';
 import { disputeQuestion, isReceiptClaim, multipleVenues, isUnclearReceiptQuery, subjectOf } from './intent.mjs';
 import { documentRequest } from './evidence.mjs';
 import { reviewTogether } from './review-team.mjs';
@@ -49,15 +49,21 @@ function discrepancy(facts) {
   if (facts.flags.length===1 && facts.flags[0]==='repeated_row') return {kind:'repeat'};
 }
 
-export function conversations({repo,net,ledger,reviewers},reader) {
-  const assigned=(c,uid,owner)=>open(c) && c.address!==owner && reviewers.get(c.program)?.has(uid);
+export function conversations({repo,net,ledger,reviewers,data},reader) {
+  const assigned=(c,programs,owner)=>open(c) && c.address!==owner && programs.has(c.program);
   async function linked(db,uid,owner) {
     if (!owner || await db.linkedWallet(uid)!==owner) reject('wallet_not_found',404);
   }
   async function authorize(db,uid,owner) {
     await linked(db,uid,owner);
-    if (!await db.isAdmin(owner) || ![...reviewers.values()].some(ids=>ids.has(uid)))
-      reject('review_forbidden',403);
+    const programs = await db.reviewPrograms?.(uid) ?? new Set();
+    if (await db.isAdmin(owner)) {
+      for (const [program, ids] of reviewers) {
+        if (ids.has(uid) && !await data?.getEventByProgram?.(program)) programs.add(program);
+      }
+    }
+    if (!programs.size) reject('review_forbidden',403);
+    return programs;
   }
   async function describe(c) {
     const result=summary(c);
@@ -92,7 +98,7 @@ export function conversations({repo,net,ledger,reviewers},reader) {
     }
     if (thread) {
       result.clarification_received=true;
-      if (reviewers.get(c.program)?.size && ['duration','amount'].includes(topic) &&
+      if (['duration','amount'].includes(topic) && ((reviewers.get(c.program)?.size && !await data?.getEventByProgram?.(c.program)) || (await repo.eventReviewers?.(c.program))?.length) &&
           !facts.flags.length && facts.payments?.confirmed) {
         result.team_answered=!!thread.answer;
         result.team_advice=thread.recommendation || (topic==='duration'?'ask_duration':'ask_rate');
@@ -143,7 +149,8 @@ export function conversations({repo,net,ledger,reviewers},reader) {
       const input=await subject(db,await db.getCase(id));
       if (input.revision!==revision || input.c.address!==owner || await readThread(db,input))
         reject('stale_question',409);
-      await db.setSetting(revisionKey(id),{revision,text:text.trim(),received:Date.now()});
+      await db.setSetting(revisionKey(id),{revision,text:text.trim(),received:Date.now(),
+        pendingBasis:input.r?.status==='pending' ? pendingBasis(input) : undefined});
     });
     const result=await describe(await repo.getCase(id));
     await linked(repo,uid,owner);
@@ -158,8 +165,8 @@ export function conversations({repo,net,ledger,reviewers},reader) {
     return {...input,thread,topic,token:digest([input.revision,thread.text,thread.received]).slice(0,24)};
   }
   async function candidates(uid,owner) {
-    await authorize(repo,uid,owner);
-    return (await repo.listCases()).filter(c=>assigned(c,uid,owner));
+    const programs=await authorize(repo,uid,owner);
+    return (await repo.listCases()).filter(c=>assigned(c,programs,owner));
   }
   async function inbox(uid,owner,page,route) {
     if (!Number.isSafeInteger(page) || page<0 || page>10000) reject('invalid_page',422);
@@ -200,7 +207,8 @@ export function conversations({repo,net,ledger,reviewers},reader) {
         amount:r.amount,claim:c.text,clarification:thread.text,answer:thread.answer,
         recommendation:thread.recommendation,...details(facts,topic)};
     }));
-    await authorize(repo,uid,owner);
+    const allowed = await authorize(repo,uid,owner);
+    if (list.slice(page*3,page*3+3).some(item=>!assigned(item.c ?? item,allowed,owner))) reject('review_forbidden',403);
     return {items:items.filter(Boolean),more:list.length>page*3+3,...(incomplete && {incomplete})};
   }
   async function answer(uid,owner,{token,choice,minutes}) {
@@ -225,10 +233,10 @@ export function conversations({repo,net,ledger,reviewers},reader) {
     if (recommendation==='retry_checks') reject('review_unavailable',503);
     return repo.transaction(async db=>{
       await db.lockCase(c.id);
-      await authorize(db,uid,owner);
+      const allowed=await authorize(db,uid,owner);
       const current=await subject(db,await db.getCase(c.id));
       const thread=await readThread(db,current);
-      if (!assigned(current.c,uid,owner) || !thread ||
+      if (!assigned(current.c,allowed,owner) || !thread ||
           digest([current.revision,thread.text,thread.received]).slice(0,24)!==token) reject('review_changed',409);
       if (thread.answer) {
         if (thread.actor!==owner || thread.answer.choice!==choice || thread.answer.minutes!==minutes)

@@ -146,3 +146,37 @@ class LoginFlow(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 502)
         self.assertNotIn("private", await response.text())
         self.link.assert_not_awaited()
+
+    async def test_bot_pair_is_single_use_and_needs_both_session_and_consent(self):
+        from types import SimpleNamespace
+        from tg_bot.login import create_login_app
+        from tg_bot.pairing import Pairings, pair_request, pair_button
+        backend = SimpleNamespace(pairings=Pairings())
+        app = create_login_app(ORIGIN, self.provider, self.link, self.welcome, "pshik_test_bot", backend.pairings)
+        async with TestClient(TestServer(app)) as client:
+            response = await client.post("/telegram/pair", headers=HEADERS, cookies={"pshik_session": SESSION})
+            html = await response.text()
+            key = re.search("start=pair_([a-zA-Z0-9_-]+)", html)[1]
+            self.assertNotIn(SESSION, html)
+            flow = {k: v.value for k,v in response.cookies.items()}
+
+            async def check(session=SESSION):
+                return await client.post("/telegram/check", data={"key":key}, headers=HEADERS,
+                                         cookies={**flow, "pshik_session":session})
+            message = SimpleNamespace(from_user=SimpleNamespace(id=101, full_name="<Test>"), answer=AsyncMock(),
+                                      chat=SimpleNamespace(id=101, type="private"))
+            await pair_request(message, backend, key)
+            query = SimpleNamespace(data="pair:"+key, message=message, from_user=SimpleNamespace(id=102), answer=AsyncMock())
+            await pair_button(query, backend)
+            self.assertNotIn("ticket", await (await check()).text())
+            query.from_user = message.from_user
+            await pair_button(query, backend)
+            self.assertEqual((await check("b"*64)).status, 400)
+            html = await (await check()).text()
+            self.assertIn("&lt;Test&gt;",html)
+            ticket = re.search('name="ticket" value="([^"]+)"',html)[1]
+            self.assertEqual((await check()).status,400)
+            self.link.assert_not_called()
+            self.assertEqual((await client.post("/telegram/confirm",headers=HEADERS,data={"ticket":ticket},
+                                              cookies={**flow,"pshik_session":SESSION})).status,200)
+            self.link.assert_awaited_once_with(SESSION,101)

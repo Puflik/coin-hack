@@ -81,7 +81,7 @@ PSH.uiState = PSH.uiState || {};
     const reports = v.reports;
     const requests = (v.appeals || []).filter(a => a.topic === 'reward' && a.status === 'waiting_organizer');
     return `<div class="card"><h3>Запросы по посещению</h3>
-      ${requests.length ? requests.map(a => `<div class="card mt-3"><b>${esc(a.id)} · ${esc(PSH.seed.programs[a.program]?.title || 'Мероприятие')}</b><p class="small">${esc(a.address)}</p><p class="small">${esc(a.text)}</p><button class="btn btn--primary btn--sm" data-action="op-appeal-confirm" data-id="${esc(a.id)}">Подтвердить табель и выплатить</button> <button class="btn btn--ghost btn--sm" data-action="op-appeal-reject" data-id="${esc(a.id)}">Отклонить</button></div>`).join('') : '<p class="muted small">Запросов нет.</p>'}</div>
+      ${requests.length ? requests.map(a => `<div class="card mt-3"><b>${esc(a.id)} · ${esc(PSH.seed.programs[a.program]?.title || 'Мероприятие')}</b><p class="small">${esc(a.address)}</p><p class="small">${esc(a.text)}</p><a class="btn btn--primary btn--sm" href="/admin/">Разобрать в админке</a></div>`).join('') : '<p class="muted small">Запросов нет.</p>'}</div>
       ${queueCard(v)}
       <div class="card mt-4">
         <div class="row-2"><h3>Табели участников</h3><span class="muted small">${reports.filter((r) => r.status === 'pending').length} на проверке</span></div>
@@ -139,8 +139,7 @@ PSH.uiState = PSH.uiState || {};
         <div class="table-wrap"><table class="table mt-3"><thead><tr><th>Участник</th><th class="right">Доступно</th><th class="right">Резерв</th><th>Статус</th><th></th></tr></thead><tbody>
         ${v.members.map((m) => `<tr><td>${esc(m.name)}<div class="muted micro">${esc(fmt.short(m.address))}</div></td><td class="right num">${num(m.balance)}</td><td class="right num">${num(m.held)}</td>
           <td>${m.active ? badge('ok', 'Активен') : m.joined ? badge('err', 'Приостановлен') : badge('neutral', 'Не допущен')}</td>
-          <td class="right nowrap">${m.joined ? `<button class="btn btn--ghost btn--sm" data-action="op-grant" data-address="${m.address}">+50 PSH</button>
-            <button class="btn btn--ghost btn--sm" data-action="${m.active ? 'op-suspend' : 'op-restore'}" data-address="${m.address}">${m.active ? 'Приостановить' : 'Восстановить'}</button>` : ''}</td></tr>`).join('')}
+          <td class="right nowrap">${m.joined ? `<button class="btn btn--ghost btn--sm" data-action="${m.active ? 'op-suspend' : 'op-restore'}" data-address="${m.address}">${m.active ? 'Приостановить' : 'Восстановить'}</button>` : ''}</td></tr>`).join('')}
         </tbody></table></div>
         <div class="row gap-3 wrap mt-4"><button class="btn btn--soft btn--sm" data-action="op-mint">Выпустить 1 000 PSH в казну</button></div>
         <p class="muted small mt-3">Каждое решение — предложение и два одобрения разных членов совета (3 из 4). Один член совета не может проголосовать дважды.</p></div>
@@ -193,8 +192,6 @@ PSH.uiState = PSH.uiState || {};
   };
 
   const id = (el) => Number(el.dataset.id);
-  PSH.actions['op-appeal-confirm'] = (el) => run('resolveAppeal', { id: el.dataset.id, confirm: true }, (r) => r.answer);
-  PSH.actions['op-appeal-reject'] = (el) => { const reason = prompt('Укажите причину отказа'); if (reason && reason.trim()) run('resolveAppeal', { id: el.dataset.id, confirm: false, reason }, (r) => r.answer); };
   PSH.actions['op-report-confirm'] = (el) => runCase('confirmReport', { key: el.dataset.key }, () => 'Табель подтверждён и отправлен арбитру');
   PSH.actions['op-case-confirm'] = (el) => runCase('confirm', { id: el.dataset.id, key: el.dataset.key }, () => 'Табель подтверждён и отправлен арбитру');
   PSH.actions['op-case-approve'] = (el) => runCase('approve', { id: el.dataset.id }, (r) => (r.status === 'approved' ? `Начислено ${r.amount} PSH` : `Статус: ${r.status}`));
@@ -206,7 +203,6 @@ PSH.uiState = PSH.uiState || {};
   PSH.actions['op-refund'] = (el) => run('refund', { id: id(el) }, (r) => `Возврат проведён · блок ${r.block}`);
   PSH.actions['op-restock'] = (el) => run('restock', { id: id(el), stock: Number(el.dataset.stock) }, (r) => `Остаток обновлён · блок ${r.block}`);
   PSH.actions['op-mint'] = (el) => run('mint', { amount: 1000 }, () => 'Совет выпустил 1 000 PSH в казну');
-  PSH.actions['op-grant'] = (el) => run('grant', { address: el.dataset.address, amount: 50 }, () => 'Казна перевела 50 PSH');
   PSH.actions['op-suspend'] = (el) => run('suspend', { address: el.dataset.address }, () => 'Участие приостановлено');
   PSH.actions['op-restore'] = (el) => run('restore', { address: el.dataset.address }, () => 'Участие восстановлено');
 

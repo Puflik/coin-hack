@@ -405,6 +405,19 @@ class StubBackend:
 ResponseModel = TypeVar("ResponseModel", bound=BaseModel)
 
 
+class AlertBinding(BaseModel):
+    binding_id: str
+
+
+class Subscription(AlertBinding):
+    uid: int
+    subscriptions: dict[str, list[str]]
+
+
+class Subscriptions(BaseModel):
+    items: list[Subscription]
+
+
 class HttpBackend:
     is_demo = False
 
@@ -417,6 +430,24 @@ class HttpBackend:
         self._base_url = base_url
         self.has_demo_cases = has_demo_cases and not is_pshik
         self.is_pshik = is_pshik
+        self.durable_alerts = is_pshik
+        self.reward_cursor = is_pshik
+
+    async def reward_page(self, uid, **query):
+        return await self._request("GET", "subscriptions/rewards", History,
+                                   params={"telegram_user_id":uid, **query})
+
+    async def subscriptions(self):
+        return (await self._request("GET", "subscriptions", Subscriptions)).items
+
+    async def binding(self, uid):
+        return (await self._request("GET", "subscriptions/current", AlertBinding,
+                                    params={"telegram_user_id":uid})).binding_id
+
+    async def save_alerts(self, uid, binding, state):
+        await self._request("POST", "subscriptions", LinkReceipt, body={
+            "telegram_user_id":uid, "chat_id":uid, "binding_id":binding, "state":state,
+        })
 
     async def get_checks(self, *, telegram_user_id: int, page: int = 0) -> DocumentQueue:
         value = await self._request("GET", "reviews/checks", DocumentQueue,

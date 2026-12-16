@@ -15,6 +15,7 @@ from aiogram.types import (
     CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, Message, ReplyKeyboardMarkup, User,
 )
 
+from .pairing import pair_button, pair_request
 from .alerts import RewardWatcher, parse_button, rewards
 from .backend import (
     ARBITER_QUESTION_LIMIT, REPORT_REF_LIMIT, REPORTS_LIMIT, REPORT_TEXT_LIMIT, Backend, BackendBusy, BackendError,
@@ -192,6 +193,7 @@ def create_router(*, has_demo_cases: bool = False, is_pshik: bool = False) -> Ro
     router.message.filter(F.chat.type == ChatType.PRIVATE, F.from_user)
     router.message.register(start, CommandStart())
     if is_pshik:
+        router.callback_query.register(pair_button, F.data.regexp(r"^(?:cancel)?pair:[a-zA-Z0-9_-]{32}$"))
         router.message.register(checks, StateFilter(None), Command("checks"))
         router.message.register(reviews, StateFilter(None), Command("reviews", "reviewed", "reviews_on", "reviews_off"))
         router.callback_query.register(follow_button, F.data.startswith("follow:"))
@@ -241,6 +243,7 @@ async def notifications(message: Message, event_from_user: User, command: Comman
         return
     if command.command == "notify_off":
         watcher.disable(event_from_user.id)
+        await watcher.persist(event_from_user.id)
         await message.answer("Уведомления отключены. Включить снова — /notify_on.")
         return
     try:
@@ -250,7 +253,7 @@ async def notifications(message: Message, event_from_user: User, command: Comman
     except BackendError:
         await message.answer(UNAVAILABLE)
     else:
-        await message.answer("Уведомления о начислениях включены до перезапуска бота. Отключить — /notify_off.")
+        await message.answer("Уведомления о начислениях включены. Отключить — /notify_off.")
 
 
 async def reward_button(query: CallbackQuery, state: FSMContext, backend: Backend) -> None:
@@ -266,7 +269,10 @@ async def reward_button(query: CallbackQuery, state: FSMContext, backend: Backen
         return
     await query.answer()
     try:
-        history = await backend.get_history(telegram_user_id=query.from_user.id)
+        if getattr(backend, "reward_cursor", False) is True:
+            history = await backend.reward_page(query.from_user.id, tx=tx)
+        else:
+            history = await backend.get_history(telegram_user_id=query.from_user.id)
     except BackendError:
         await message.answer(UNAVAILABLE)
         return
@@ -288,6 +294,10 @@ async def reward_button(query: CallbackQuery, state: FSMContext, backend: Backen
 
 
 async def start(message: Message, state: FSMContext, backend: Backend) -> None:
+    pairing = re.fullmatch(r"/start(?:@\w+)?\s+pair_([a-zA-Z0-9_-]{32})", message.text or "")
+    if backend.is_pshik and pairing:
+        await pair_request(message, backend, pairing[1])
+        return
     current_state = await state.get_state()
     if current_state == Organizer.minutes.state:
         await message.answer("Введите продолжительность в минутах или /cancel.")

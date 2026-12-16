@@ -121,9 +121,11 @@ export function repository(db) {
     ORDER BY c.updated_at DESC, c.id`)).map(caseRow);
   const lockCase = (id) => one(sql`SELECT id FROM cases WHERE id = ${id} FOR UPDATE`);
 
-  async function listCases({ wallet, queue = false, limit } = {}) {
+  async function listCases({ wallet, queue = false, reconciliation = false, limit } = {}) {
     const filter = wallet ? sql`WHERE c.wallet_address = ${addressKey(wallet)}` : queue
-      ? sql`WHERE c.status = 'in_review' AND c.active_revision_id IS NOT NULL` : sql``;
+      ? sql`WHERE c.status = 'in_review' AND c.active_revision_id IS NOT NULL` : reconciliation
+      ? sql`WHERE c.source IN ('telegram','site') AND c.topic='reward' AND c.program_id IS NOT NULL
+              AND c.status IN ('open','in_review','awaiting_approval')` : sql``;
     const cap = limit == null ? sql`` : sql`LIMIT ${limit}`;
     return (await rows(sql`${selectCases} ${filter} ORDER BY c.created_at DESC, c.id DESC ${cap}`)).map(caseRow);
   }
@@ -217,9 +219,35 @@ export function repository(db) {
     await rows(sql`DELETE FROM sessions WHERE expires_at <= now()`);
     await rows(sql`DELETE FROM wallet_challenges WHERE expires_at <= now()`);
   };
+  const telegramStatus = (wallet) => one(sql`SELECT binding_id, telegram_user_id::text AS uid
+    FROM telegram_links WHERE wallet_address = ${addressKey(wallet)}`);
+  async function unlinkTelegram(wallet, binding) {
+    const removed = await one(sql`DELETE FROM telegram_links WHERE wallet_address = ${addressKey(wallet)}
+      AND binding_id = ${binding} RETURNING binding_id`);
+    if (removed) await rows(sql`DELETE FROM sessions WHERE wallet_address = ${addressKey(wallet)}`);
+    return !!removed;
+  }
+  const enabledAlerts = () => rows(sql`SELECT telegram_user_id::text AS uid, binding_id, subscriptions
+    FROM telegram_links WHERE subscriptions <> '{}'::jsonb`);
+  const alertBinding = uid => one(sql`SELECT binding_id FROM telegram_links WHERE telegram_user_id = ${uid}`);
+  const saveAlerts = (uid, binding, state) => one(sql`UPDATE telegram_links SET subscriptions = ${json(state)}
+    WHERE telegram_user_id = ${uid} AND binding_id = ${binding} RETURNING binding_id`);
+  const eventReviewers = program => rows(sql`SELECT l.telegram_user_id::text AS uid, w.display_name AS name
+    FROM event_reviewers r JOIN telegram_links l USING (binding_id) JOIN wallets w ON l.wallet_address = w.address
+    WHERE r.program_id = ${program} ORDER BY r.assigned_at`);
+  const reviewPrograms = async uid => new Set((await rows(sql`SELECT r.program_id FROM event_reviewers r
+    JOIN telegram_links l USING(binding_id) WHERE l.telegram_user_id = ${uid}`)).map(row=>row.program_id));
+  const assignReviewer = (program, uid, admin, enabled) => enabled
+    ? one(sql`INSERT INTO event_reviewers(program_id,binding_id,assigned_by)
+      SELECT ${program}, binding_id, ${admin} FROM telegram_links WHERE telegram_user_id = ${uid}
+      ON CONFLICT (program_id,binding_id) DO UPDATE SET assigned_by=excluded.assigned_by RETURNING program_id`)
+    : one(sql`DELETE FROM event_reviewers USING telegram_links l WHERE event_reviewers.binding_id=l.binding_id
+      AND l.telegram_user_id = ${uid} AND program_id = ${program} RETURNING program_id`);
+  const recordResolution = (id, actor, reason) => rows(sql`INSERT INTO case_resolutions(case_id,actor,reason)
+    VALUES (${id},${actor},${reason})`);
   const linkedWallet = async (id) => addressOut((await one(sql`SELECT wallet_address FROM telegram_links WHERE telegram_user_id = ${id}`))?.wallet_address);
   const telegramLink = async (id, address) => {
-    await rows(sql`INSERT INTO telegram_users (telegram_user_id, private_chat_id) VALUES (${id}, ${id})`);
+    await rows(sql`INSERT INTO telegram_users (telegram_user_id, private_chat_id) VALUES (${id}, ${id}) ON CONFLICT (telegram_user_id) DO NOTHING`);
     await rows(sql`INSERT INTO telegram_links (telegram_user_id, wallet_address) VALUES (${id}, ${addressKey(address)})`);
   };
   const lockWallet = (wallet) => one(sql`SELECT address FROM wallets WHERE address = ${addressKey(wallet)} FOR UPDATE`);
@@ -263,7 +291,8 @@ export function repository(db) {
     },
     listReports, listCases, setChallenge, takeChallenge,
   };
-  return { store, transaction, getProfile, saveProfile, getAccount, accountForWallet, saveAccount, isAdmin, grantOperator,
+  return { telegramStatus, unlinkTelegram, enabledAlerts, alertBinding, saveAlerts, eventReviewers, reviewPrograms, assignReviewer, recordResolution,
+    store, transaction, getProfile, saveProfile, getAccount, accountForWallet, saveAccount, isAdmin, grantOperator,
     revokeOperator, sessionOwner, addSession, deleteSession, purgeExpiredLogin, linkedWallet, telegramLink, getCase, lockCase,
     listCases, saveCase, getReport, listReports, listProgramReports, attendanceCases, saveReport, saveRevision, saveRecommendation, enqueueReview, claimReview,
     finishReview, retryReview, pendingPayoutCases, claimPayout, payoutError, importPayoutContext, lockWallet, getRequest, saveRequest,

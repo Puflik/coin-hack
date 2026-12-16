@@ -59,3 +59,11 @@ class OIDCTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(http.post.call_args.kwargs["data"]["code_verifier"], verifier)
         self.assertFalse(http.post.call_args.kwargs["allow_redirects"])
         self.assertFalse(http.get.call_args.kwargs["allow_redirects"])
+
+    async def test_token_error_can_be_http_200(self):
+        from tg_bot.oidc import TelegramLogin, LoginFailure
+        http = MagicMock()
+        http.post.return_value.__aenter__.return_value = AsyncMock(
+            status=200, json=AsyncMock(return_value={"error":"invalid_grant","error_description":"private"}))
+        with self.assertRaisesRegex(LoginFailure,"^invalid_grant$"):
+            await TelegramLogin(http,"777","secret","https://example.org/cb").exchange("one","verifier",False)

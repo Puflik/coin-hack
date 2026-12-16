@@ -1,4 +1,4 @@
-"""Opt-in reward alerts for the alpha API, which only exposes the last ten operations."""
+"""Opt-in alerts with a persistent reward cursor per Telegram binding."""
 import asyncio
 import base64
 import logging
@@ -44,13 +44,75 @@ class RewardWatcher:
         self.reviewers: dict[int, set[str]] = {}
         self.followed: set[tuple[int, str]] = set()
 
+        self.durable = getattr(backend, "durable_alerts", False) is True
+        self.cursor = getattr(backend, "reward_cursor", False) is True
+        self.bindings = {}
+        self.locks = {}
+        self.dirty = set()
+
+    def forget(self, uid):
+        self.seen.pop(uid, None)
+        self.reviewers.pop(uid, None)
+        self.followed.difference_update([key for key in self.followed if key[0] == uid])
+        self.bindings.pop(uid, None)
+        self.dirty.discard(uid)
+
+    async def restore(self):
+        if not self.durable:
+            return
+        for item in await self.backend.subscriptions():
+            uid, state = item.uid, item.subscriptions
+            if uid in self.bindings:
+                continue
+            self.bindings[uid] = item.binding_id
+            if "rewards" in state:
+                self.seen[uid] = set(state["rewards"])
+            if "reviews" in state:
+                self.reviewers[uid] = set(state["reviews"])
+            self.followed.update((uid, rid) for rid in state.get("followed", []))
+
+    async def current(self, uid):
+        if not self.durable:
+            return
+        try:
+            binding = await self.backend.binding(uid)
+        except WalletNotLinked:
+            self.forget(uid)
+            raise
+        if self.bindings.setdefault(uid, binding) != binding:
+            self.forget(uid)
+            raise WalletNotLinked
+
+    async def persist(self, uid):
+        if not self.durable:
+            return
+        self.dirty.add(uid)
+        async with self.locks.setdefault(uid, asyncio.Lock()):
+            try:
+                await self.current(uid)
+                state = {}
+                if uid in self.seen:
+                    state["rewards"] = sorted(self.seen[uid])
+                if uid in self.reviewers:
+                    state["reviews"] = sorted(self.reviewers[uid])
+                ids = sorted(rid for user, rid in self.followed if user == uid)
+                if ids:
+                    state["followed"] = ids
+                await self.backend.save_alerts(uid, self.bindings[uid], state)
+                self.dirty.discard(uid)
+            except BackendError:
+                logger.warning("Подписка не сохранена. Повтор при следующей проверке.")
+
     async def enable(self, uid):
+        await self.current(uid)
         if uid in self.seen:
             return
-        history = await self.backend.get_history(telegram_user_id=uid)
+        history = (await self.backend.reward_page(uid) if self.cursor else
+                   await self.backend.get_history(telegram_user_id=uid))
         if history is None:
             raise WalletNotLinked
         self.seen.setdefault(uid, set(rewards(history)))
+        await self.persist(uid)
 
     def disable(self, uid):
         self.seen.pop(uid, None)
@@ -61,7 +123,8 @@ class RewardWatcher:
             if seen is None:
                 return
             try:
-                history = await self.backend.get_history(telegram_user_id=uid)
+                history = (await self.backend.reward_page(uid, after=next(iter(seen), "start"))
+                           if self.cursor else await self.backend.get_history(telegram_user_id=uid))
                 if history is None:
                     raise WalletNotLinked
                 current = rewards(history)
@@ -71,15 +134,21 @@ class RewardWatcher:
                     balance = await self.backend.get_balance(telegram_user_id=uid)
                     if balance is None or self.seen.get(uid) is not seen:
                         return
+                    await self.current(uid)
                     await self.bot.send_message(
                         uid, f"Начислено +{item.amount} PSH за участие.\nБаланс — {balance.amount} PSH."
                         "\nОтключить уведомления — /notify_off", reply_markup=buttons(tx),
                     )
+                    if self.cursor:
+                        seen.clear()
                     seen.add(tx)
-                seen.intersection_update(current)
+                    await self.persist(uid)
+                if not self.cursor:
+                    seen.intersection_update(current)
             except (WalletNotLinked, TelegramForbiddenError):
                 if self.seen.get(uid) is seen:
                     self.disable(uid)
+                    await self.persist(uid)
             except (BackendError, TelegramAPIError, TimeoutError):
                 logger.warning("Не удалось проверить или доставить уведомление о начислении.")
 
@@ -92,6 +161,7 @@ class RewardWatcher:
                 batch = await self.backend.get_reports(telegram_user_id=uid, report_id=report_id)
                 if len(batch.items) != 1 or batch.items[0].report_id != report_id:
                     self.followed.discard(key)
+                    await self.persist(uid)
                     return
                 report = batch.items[0]
                 waiting = report.status in {"in_review", "needs_review"}
@@ -103,10 +173,13 @@ class RewardWatcher:
                     text = ADVICE[report.team_advice] + " Дело остаётся открытым."
                 else:
                     text = "Состояние изменилось. Проверьте раздел «Мои обращения»."
+                await self.current(uid)
                 await self.bot.send_message(uid, f"Обращение № {report_id}\n{text}", protect_content=True)
                 self.followed.discard(key)
+                await self.persist(uid)
             except (WalletNotLinked, TelegramForbiddenError):
                 self.followed.discard(key)
+                await self.persist(uid)
             except (BackendError, TelegramAPIError, TimeoutError):
                 logger.warning("Не удалось получить или доставить результат сверки.")
 
@@ -128,9 +201,11 @@ class RewardWatcher:
                         if card.token in seen:
                             continue
                         text, keyboard = render(card)
+                        await self.current(uid)
                         await self.bot.send_message(uid, text, reply_markup=keyboard,
                                                     disable_web_page_preview=True, protect_content=True)
                         seen.add(card.token)
+                        await self.persist(uid)
                     if batch.incomplete:
                         # Keep known tokens until a complete scan succeeds.
                         return
@@ -141,12 +216,15 @@ class RewardWatcher:
             except (ReviewUnavailable, WalletNotLinked, TelegramForbiddenError):
                 if self.reviewers.get(uid) is seen:
                     self.reviewers.pop(uid, None)
+                    await self.persist(uid)
             except (BackendError, TelegramAPIError, TimeoutError):
                 logger.warning("Не удалось получить или доставить запрос на сверку.")
 
     async def run(self):
         while True:
             await asyncio.sleep(60)
+            for uid in list(self.dirty):
+                await self.persist(uid)
             ids = list(self.seen)
             for i in range(0, len(ids), 4):
                 await asyncio.gather(*(self.check(uid) for uid in ids[i:i+4]))
@@ -161,7 +239,17 @@ class RewardWatcher:
 @asynccontextmanager
 async def watch_rewards(bot, backend):
     watcher = RewardWatcher(bot, backend)
-    task = asyncio.create_task(watcher.run())
+    async def run():
+        while True:
+            try:
+                await watcher.restore()
+                break
+            except (BackendError, TimeoutError):
+                logger.warning("Подписки временно недоступны. Повтор через 15 секунд.")
+                await asyncio.sleep(15)
+        await watcher.run()
+
+    task = asyncio.create_task(run())
     try:
         yield watcher
     finally:

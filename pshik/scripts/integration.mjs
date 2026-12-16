@@ -1,5 +1,7 @@
 // Бизнес-логика Пшика: обращения, арбитраж, привязка Telegram, права оператора.
 // Чистый модуль без HTTP — HTTP-маршрутизацию ведёт api.mjs.
+import { rememberGrant, pendingPayment, consumeGrant, changePermission } from './agents/authorization.mjs';
+import { issuerCheck, reconcileDispute, verifyDecision } from './agents/settlement.mjs';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 
 const hash = (value) => createHash('sha256').update(value).digest('hex');
@@ -15,6 +17,7 @@ export const summary = (c) => ({
   report_id: c.id,
   status: c.status === 'open' || !c.status || c.status === 'paying' ? 'in_review' : c.status,
   amount: c.amount,
+  resolution: c.answer?.slice(0,400),
   review: c.review,
   demo_review: c.review?.source === 'external' ? undefined : c.review,
   topic: c.topic,
@@ -23,7 +26,8 @@ export const summary = (c) => ({
   created_at: new Date(c.createdAt * 1000).toISOString(),
 });
 
-export function integration({ repo, net, seed, env = process.env }) {
+export function integration({ repo, net, seed, ledger, data:management, env = process.env }) {
+  const ports = {repo,net,ledger,data:management};
   const cases = repo.listCases;
   const admin = repo.isAdmin;
   const get = async (id, data = repo) => await data.getCase(id) || fail(404, 'report_not_found');
@@ -61,6 +65,14 @@ export function integration({ repo, net, seed, env = process.env }) {
         source,
         status: 'in_review',
       });
+      if (['site','telegram'].includes(source) && topic === 'reward' && program != null) {
+        const profile = await data.getProfile(owner);
+        const report = profile && await data.getReport('report:' + program + ':' + profile.memberId);
+        if (report) {
+          await data.setSetting('claim-signature:' + c.id, report.signature);
+          await rememberGrant(data,c,report);
+        }
+      }
       await data.saveRequest(owner, source, key, fingerprint, c.id);
       return { c, created: true };
     });
@@ -81,18 +93,27 @@ export function integration({ repo, net, seed, env = process.env }) {
     return { minutes, hourly_rate: payable ? hourly_rate : null, paid, expected, signature: r.signature };
   }
 
-  async function prepare(id, actor, key, manual = false) {
+  async function requireScope(actor,program) {
+    if (program == null || !management?.canIssue || !await management.getEventByProgram(program)) return;
+    if (!/^[0-9a-f-]{36}$/i.test(actor) || !await management.canIssue(actor,program))
+      fail(403,'event_access_required','Подтверждать участие может создатель мероприятия или главный администратор');
+  }
+
+  async function prepare(id, actor, key, managed = false, draft) {
+    await requireScope(actor,(await repo.getReport(key))?.program);
     const snapshot = await net.snapshot((await get(id)).address);
     return repo.transaction(async (data) => {
       await data.lockCase(id);
       const c = await get(id, data);
       const r = await data.getReport(key);
+      if (actor.toLowerCase() === c.address.toLowerCase()) fail(403,'self_review');
       requireState(c.topic === 'reward', 'Табель применяется к спору о начислении');
       requireState(r && r.address === c.address && ['pending', 'paid'].includes(r.status), 'Нужен подписанный табель участника');
       requireState(c.program == null || c.program === r.program, 'Табель относится к другому мероприятию');
-      if (manual && c.evidence?.signature === r.signature && ['awaiting_approval', 'paying', 'approved', 'already_paid'].includes(c.status)) return c;
+      if (draft && r.signature !== draft.signature) fail(409,'draft_changed');
+      if (managed && c.evidence?.signature === r.signature && ['awaiting_approval', 'paying', 'approved', 'already_paid'].includes(c.status)) return c;
       const reopenedAttendance = c.status === 'rejected' && r.status === 'pending'
-        && (manual || c.source === 'organizer');
+        && (managed || c.source === 'organizer');
       requireState(reopenedAttendance || !['approved', 'paying', 'already_paid', 'resolved', 'rejected'].includes(c.status), 'Дело уже обработано');
       c.evidence = { key: r.key, program: r.program, revision: randomUUID(), ...facts(r, snapshot) };
       c.confirmedBy = actor;
@@ -101,23 +122,12 @@ export function integration({ repo, net, seed, env = process.env }) {
       delete c.review;
       delete c.amount;
       delete c.tx;
-      if (manual) {
-        const program = snapshot.programs[r.program];
-        requireState(c.evidence.paid || (program?.open && program.my?.role === r.role && snapshot.me?.active && r.expected > 0),
-          'Для выплаты нужна активная запись и табель с начислением');
-        c.evidence.hourly_rate = program.rate[r.role];
-        c.status = c.evidence.paid ? 'already_paid' : 'awaiting_approval';
-        c.review = {
-          outcome: c.evidence.paid ? 'already_paid' : 'recommend_payment',
-          source: 'manual',
-          explanation: c.evidence.paid ? 'Выплата уже проведена' : 'Табель подтверждён администратором мероприятия',
-        };
-        c.reviewedAt = now();
-      }
+      if (managed) c.evidence.hourly_rate = snapshot.programs[r.program].rate[r.role];
       await data.saveRevision(c);
+      if (draft) await data.setSetting('issuer-request:'+c.evidence.revision,
+        {case_id:c.id,actor,reason:draft.reason,confirmed_at:c.confirmedAt});
       await data.saveCase(c);
-      if (manual) await data.saveRecommendation(c);
-      else await data.enqueueReview(c.evidence.revision);
+      await data.enqueueReview(c.evidence.revision);
       return c;
     });
   }
@@ -145,6 +155,11 @@ export function integration({ repo, net, seed, env = process.env }) {
       if (result.model_explanation) decision.model_explanation = result.model_explanation;
       if (c.review && JSON.stringify(c.review) === JSON.stringify(decision)) return summary(c);
       requireState(c.status === 'in_review', 'Решение уже принято');
+      if (ledger && result.outcome !== 'needs_review') {
+        const r = await data.getReport(e.key);
+        requireState(await verifyDecision({...ports,repo:data},c,r,e.paid), 'Требуется независимая проверка обращения');
+        if (e.paid) { c.tx = r.tx; c.amount = r.amount; }
+      }
       c.review = decision;
       c.reviewedAt = now();
       c.status = { recommend_payment: 'awaiting_approval', already_paid: 'already_paid', needs_review: 'needs_review' }[result.outcome];
@@ -172,7 +187,7 @@ export function integration({ repo, net, seed, env = process.env }) {
   }
 
   async function runReview() {
-    if (!env.PSH_ARBITER_URL) return;
+    if (!env.PSH_ARBITER_URL || env.PSH_REVIEW_MODE === 'roles') return;
     const job = await repo.claimReview();
     if (!job) return;
     try {
@@ -187,7 +202,7 @@ export function integration({ repo, net, seed, env = process.env }) {
     }
   }
 
-  async function approve(c, actor) {
+  async function approve(c, actor, authorization) {
     if (c.status === 'approved') return c;
     requireState(c.status === 'paying' || (c.status === 'awaiting_approval' && c.review?.outcome === 'recommend_payment'), 'Сначала требуется рекомендация арбитра');
     const snap = await net.snapshot(c.address);
@@ -195,10 +210,22 @@ export function integration({ repo, net, seed, env = process.env }) {
     const r = await repo.getReport(e.key);
     const prior = snap.rewards.find((x) => x.program === e.program);
     if (prior) {
+      if (ledger) {
+        const recovered = r?.status === 'pending' ? {...r,status:'paid',amount:prior.amount,evidence:prior.evidence,
+          tx:prior.tx,block:prior.block} : r;
+        requireState(prior.tx === recovered?.tx && await verifyDecision(ports,c,recovered,true),
+          'Не удалось сверить квитанцию с основанием начисления');
+      }
       c.status = c.status === 'paying' ? 'approved' : 'already_paid';
       c.amount = prior.amount;
       c.tx = prior.tx;
       return repo.transaction(async (data) => {
+        if (ledger) {
+          await data.lockCase(c.id);
+          const latest = await get(c.id,data);
+          requireState(latest.evidence?.revision === e.revision && latest.status !== 'resolved'
+            && (await data.getReport(e.key))?.signature === e.signature, 'Основание изменилось');
+        }
         if (r?.status !== 'paid' && r) {
           await data.saveReport({ ...r, status: 'paid', seconds: prior.seconds, amount: prior.amount,
             evidence: prior.evidence, tx: prior.tx, block: prior.block, confirmedAt: prior.time });
@@ -217,11 +244,16 @@ export function integration({ repo, net, seed, env = process.env }) {
       });
       fail(409, 'stale_evidence', 'Табель изменился. Подтвердите участие ещё раз.');
     }
+    await requireScope(actor,r.program);
+    requireState(await verifyDecision(ports,c,r,false), 'Обращение требует проверки');
+    await issuerCheck(ports,c,r);
     await repo.transaction(async (data) => {
       await data.lockCase(c.id);
       const latest = await get(c.id, data);
-      requireState(latest.evidence?.revision === e.revision && ['paying', 'awaiting_approval'].includes(latest.status),
+      requireState(latest.evidence?.revision === e.revision && latest.status === c.status &&
+        (await data.getReport(e.key))?.signature === e.signature,
         'Состояние дела изменилось');
+      if (authorization) await consumeGrant(data,authorization);
       requireState(await data.claimPayout(c, actor, r), 'Другая выплата по этому табелю уже на сверке');
       c.status = 'paying';
       c.approvedBy ||= actor;
@@ -272,23 +304,55 @@ export function integration({ repo, net, seed, env = process.env }) {
       const r = await repo.getReport(String(p.key));
       requireState(r?.key === p.key && r?.program === p.program, 'Табель не найден');
       requireState((await net.getProgram?.(r.program))?.sessions, 'Табель относится к другой программе');
+      await requireScope(actor,r.program);
       const { c } = await postReport(r.address, 'Подтверждение табеля мероприятия', r.key, 'event_attendance', 'reward', r.key, r.program);
-      return prepare(c.id, actor, r.key, true);
+      const queued = await prepare(c.id, actor, r.key, true, p.draft);
+      if (queued.status !== 'in_review') return queued;
+      // The confirmed application is durable before invoking the issuer.
+      // An unavailable issuer leaves a pending job for the next worker pass.
+      let proposal;
+      try { proposal = await issuerCheck(ports,queued,r); }
+      catch { return queued; }
+      await recordRecommendation(c.id,{...proposal,revision:queued.evidence.revision});
+      return get(c.id);
     }
     if (action === 'confirmReport') {
       const r = await repo.getReport(String(p.key));
       requireState(r?.key === p.key && r?.status === 'pending', 'Табель не найден');
+      await requireScope(actor,r.program);
       const { c } = await postReport(r.address, 'Проверка табеля участия', r.key, 'organizer');
       return prepare(c.id, actor, r.key);
     }
     if (action === 'confirm') return prepare(p.id, actor, String(p.key));
     const c = await get(p.id);
+    if (actor.toLowerCase() === c.address.toLowerCase()) fail(403,'self_review');
+    await requireScope(actor,c.evidence?.program ?? c.program);
+    if (action === 'authorizeMissing') {
+      if (!management?.canIssue || !await management.getEventByProgram(c.program) ||
+          typeof p.enabled!=='boolean' || !p.revision) fail(422,'invalid_authorization');
+      return changePermission(repo,c,actor,p);
+    }
+    if (action === 'resolve') {
+      const reason = typeof p.reason === 'string' ? p.reason.trim() : '';
+      if (!reason || reason.length > 400) fail(422,'resolution_required','Укажите причину решения');
+      return repo.transaction(async db => {
+        await db.lockCase(c.id);
+        const latest = await get(c.id,db);
+        if (latest.status === 'resolved' && latest.checkedBy === actor && latest.answer === reason) return latest;
+        requireState(['telegram','site'].includes(latest.source) &&
+          ['in_review','open','needs_review','waiting_organizer','awaiting_approval'].includes(latest.status),
+          'Это обращение нельзя закрыть без выплаты');
+        if (latest.evidence) await db.finishReview(latest.evidence.revision);
+        await db.recordResolution(c.id,actor,reason);
+        return db.saveCase({...latest,status:'resolved',checkedBy:actor,answer:reason,evidence:undefined,review:undefined});
+      });
+    }
     if (action === 'approve') return approve(c, actor);
     if (action === 'manual') {
       return repo.transaction(async (data) => {
         await data.lockCase(c.id);
         const latest = await get(c.id, data);
-        requireState(!['approved', 'already_paid', 'paying'].includes(latest.status), 'Выплата уже обработана');
+        requireState(!['approved', 'already_paid', 'paying','resolved','rejected'].includes(latest.status), 'Выплата уже обработана');
         if (latest.evidence) await data.finishReview(latest.evidence.revision);
         latest.status = 'needs_review';
         delete latest.review;
@@ -298,6 +362,22 @@ export function integration({ repo, net, seed, env = process.env }) {
       });
     }
     fail(404, 'unknown_action');
+  }
+
+  async function retryIssuer(onError) {
+    // When a worker owns the queue it also owns retries. In a standalone
+    // installation the stored application must survive a transient read failure.
+    if (env.PSH_REVIEW_MODE==='roles' || env.PSH_ARBITER_URL || env.PSH_ISSUER_TOKEN) return;
+    for (const c of await cases({queue:true})) {
+      if (c.source!=='event_attendance') continue;
+      try {
+        const r=await repo.getReport(c.evidence.key);
+        if (!r || r.signature!==c.evidence.signature || !await admin(c.confirmedBy)) continue;
+        await requireScope(c.confirmedBy,r.program);
+        const decision=await issuerCheck(ports,c,r);
+        await recordRecommendation(c.id,{...decision,revision:c.evidence.revision});
+      } catch (error) { onError(error,c.id); }
+    }
   }
 
   async function recoverPayouts(onError) {
@@ -319,5 +399,23 @@ export function integration({ repo, net, seed, env = process.env }) {
     askArbiter,
     runReview,
     recoverPayouts,
+    retryIssuer,
+    async reconcileClaims(onError = () => {}) {
+      await retryIssuer(onError);
+      let closed = 0;
+      for (const c of await cases({reconciliation:true})) {
+        try {
+          const authorization=await pendingPayment(repo,c);
+          if (authorization) {
+            const {grant,proposal}=authorization;
+            if (!await admin(grant.actor)) continue;
+            await approve(proposal,grant.actor,authorization);
+          }
+          if (await reconcileDispute(ports,c)) closed++;
+        }
+        catch (error) { onError(error,c.id); }
+      }
+      return closed;
+    },
   };
 }

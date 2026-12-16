@@ -46,8 +46,8 @@ test('Fastify + PostgreSQL: verified receipts, reviewer isolation, MCP roles and
     PSH_ISSUER_TOKEN:random(),PSH_AUDITOR_TOKEN:random(),PSH_REVIEWERS:'{"0":[202],"1":[101,202]}'};
   Object.assign(process.env,env);
   delete process.env.PSH_TELEGRAM_LINK_TOKEN;
-  const core=integration({repo,net,seed,env});
   const ledger=agentLedger(net,provider);
+  const core=integration({repo,net,seed,env,ledger,data});
   const start=async()=>{
     http=await buildHttp({repo,net,core,ledger,data,port:4184,listenHost:'0.0.0.0',root:'dist',origin:'http://127.0.0.1:4184'});
     await http.app.ready();
@@ -303,6 +303,8 @@ test('Fastify + PostgreSQL: verified receipts, reviewer isolation, MCP roles and
     return {report_id:caseId,revision};
   };
   const old=await verifySecond(secondId);
+  await rest('arbiter/cases/'+secondId+'/recommendation',{revision:old.revision,outcome:'recommend_payment',
+    explanation:'Только ролевой обработчик',source:'external'},409,env.PSH_ARBITER_TOKEN);
   assert.equal((await operation(old)).permitted,'recommend_payment');
   await core.adminCall(student.address,'confirmReport',{key:secondReport.key});
   const [payable]=(await tool('issuer','list_applications')).items;
@@ -439,4 +441,26 @@ test('Fastify + PostgreSQL: verified receipts, reviewer isolation, MCP roles and
   // A stale event copy must not be used to suggest a payment or a budget top-up.
   await db.pool.query('UPDATE events SET budget_psh = 39 WHERE id = $1',[created.id]);
   assert.deepEqual((await readBudget()).flags,['publication_conflict']);
+
+  const status=()=>rest('student/telegram',null,200,login,credentials(session));
+  const link=await status();
+  assert.equal(link.linked,true);
+  const oldBinding=await rest('subscriptions/current?telegram_user_id=101');
+  await rest('subscriptions',{...member,...oldBinding,state:{rewards:[paid.tx]}});
+  assert.equal((await rest('subscriptions')).items.length,1);
+  await repo.assignReviewer(program,101,actor.id,true);
+  assert.ok((await repo.reviewPrograms(101)).has(program));
+  const unlink=async(signer,expected)=>rest('student/telegram/unlink',
+    {signature:await signer.signMessage(link.message)},expected,login,credentials(session));
+  await unlink(reviewer,403);
+  await unlink(student,200);
+  assert.equal((await rest('subscriptions')).items.length,0);
+  assert.equal((await repo.reviewPrograms(101)).size,0);
+  await rest('wallet/balance?telegram_user_id=101',null,404);
+  await confirm(member,401);
+  const fresh=random();
+  await repo.addSession(fresh, student.address);
+  await confirm(member,200,login,credentials(fresh));
+  await rest('student/telegram/unlink',{signature:await student.signMessage(link.message)},403,login,credentials(fresh));
+  await rest('subscriptions',{...member,...oldBinding,state:{rewards:[]}},409);
 });
