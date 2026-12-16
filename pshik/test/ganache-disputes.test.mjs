@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+import { spawn } from 'node:child_process';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -13,7 +15,15 @@ import { startChain, MNEMONIC, CHAIN_ID } from './helpers.mjs';
 
 const database=process.env.PSH_TEST_DATABASE_URL;
 const random=()=>randomBytes(32).toString('hex');
-for (const authorized of [false,true]) test('Twenty participant disputes with managed events, prior authorization = '+authorized,
+const modes=[
+  {authorized:false},
+  {authorized:true},
+  {authorized:true,expanded:true,venueGrant:false},
+  {authorized:true,expanded:true,venueGrant:true},
+];
+for (const {authorized,expanded,venueGrant} of modes) test(expanded
+  ? 'Twenty disputes with additional evidence and participant actions, venue grant = '+venueGrant
+  : 'Twenty participant disputes with managed events, prior authorization = '+authorized,
   {timeout:240000,skip:!database && 'Set PSH_TEST_DATABASE_URL for a disposable database'},async t=>{
   const {connectDb}=await import('../server/db.mjs');
   const {buildHttp}=await import('../server/http.mjs');
@@ -46,7 +56,7 @@ for (const authorized of [false,true]) test('Twenty participant disputes with ma
   const env={HACK_COIN_API_TOKEN:random(),PSH_ARBITER_TOKEN:random()};
   Object.assign(process.env,env);
   const ledger=agentLedger(net,provider);
-  const core=integration({repo,net,seed,env,ledger,data});
+  const core=integration({repo,net,seed,env,ledger,provider,data});
   http=await buildHttp({repo,net,core,ledger,data,port:4184,listenHost:'0.0.0.0',root:'dist',origin:'http://127.0.0.1:4184'});
   await http.app.ready();
   async function rest(route,body,expected=200) {
@@ -58,9 +68,29 @@ for (const authorized of [false,true]) test('Twenty participant disputes with ma
   const member={telegram_user_id:101,chat_id:101};
   const iface=new ethers.Interface(net.abi);
   const events=managedEvents({data,repo,net,core,attendance,seedCount:seed.programs.length});
+  const endpoint=expanded && process.env.PSH_TEST_PYTHON && await http.app.listen({host:'127.0.0.1',port:0});
+  async function telegram(fields) {
+    const child=spawn(process.env.PSH_TEST_PYTHON,['-B','../tests/test_journal.py'],{stdio:'inherit',
+      env:{PATH:process.env.PATH,PSH_TEST_BOT_TOKEN:env.HACK_COIN_API_TOKEN,PSH_TEST_URL:endpoint,...fields}});
+    assert.equal((await once(child,'close'))[0],0);
+  }
   const records=[];
-  for(const [i,s] of scenarios.entries()){
-    const date='2024-01-'+String(i+1).padStart(2,'0');
+  const extra={id:'venue',minutes:60,rate:6,amount:6,receipts:[6]};
+  const programs=scenarios.slice();
+  let second;
+  const author=uid=>({telegram_user_id:uid,chat_id:uid});
+  if (expanded) {
+    for (const uid of [202,303]) {
+      const account=ethers.Wallet.createRandom();
+      const challenge=await net.challenge(account.address);
+      await net.join({address:account.address,name:'Ответственный '+uid,signature:await account.signMessage(challenge.message)});
+      await repo.telegramLink(uid,account.address);
+    }
+    programs.splice(programs.findIndex(x=>x.id==='D16'),0,extra);
+  }
+  for(const [i,s] of programs.entries()){
+    const day=s===extra?scenarios.length+1:scenarios.indexOf(s)+1;
+    const date='2024-01-'+String(day).padStart(2,'0');
     const event=await events.save(null,{title:'Программа '+s.id,description:'Проверка',location:'Кампус',
       organizer:'Клуб',rules:'Правила',starts_at:date+'T10:00:00Z',ends_at:date+'T13:00:00Z',
       budget_psh:0,status:'published',roles:[{name:'Техник',rate_psh:s.rate,seats:2}]},actor.id);
@@ -87,7 +117,7 @@ for (const authorized of [false,true]) test('Twenty participant disputes with ma
       if (s.id==='D05') {
         ledger.rewardSnapshot=read;
         assert.equal(proposal.status,'in_review');
-        const restarted=integration({repo,net,seed,env,ledger,data});
+        const restarted=integration({repo,net,seed,env,ledger,provider,data});
         await restarted.retryIssuer(e=>{throw e;});
         proposal=await repo.getCase(proposal.id);
       }
@@ -95,7 +125,29 @@ for (const authorized of [false,true]) test('Twenty participant disputes with ma
       const paid=await events.attendanceAction(actor.id,'pay',key,undefined,event.id);
       assert.equal(paid.amount,s.amount);
     }
-    if (authorized && plan.confirmed_before_filing.includes(s.id)) {
+    if (s===extra) { second=program; continue; }
+    if (expanded && ['D12','D13'].includes(s.id)) {
+      const period=date+(s.id==='D12'?' 14:00 16:00':' 15:00 16:15');
+      const row={program,period,kind:'visit',wallet:address,role:1,version:0,complete:true};
+      const submit=(uid,items,status=200)=>rest('reviews/records',{...author(uid),items},status);
+      await submit(202,[row],403);
+      await repo.assignReviewer(program,202,actor.id,true);
+      await repo.assignReviewer(program,101,actor.id,true);
+      await submit(101,[row],403);
+      await submit(202,[row,{...row,kind:'assignment',role:3}],422);
+      await submit(202,[{...row,complete:false}],422);
+      if (endpoint && s.id==='D12') await telegram({PSH_JOURNAL:['visit',program,address,1,period,0].join(' ')});
+      else assert.deepEqual((await submit(202,[row])).versions,[1]);
+      await submit(202,[row],409);
+      if (s.id==='D13') {
+        await repo.assignReviewer(program,303,actor.id,true);
+        const assignment={...row,kind:'assignment'};
+        await submit(303,[assignment]);
+        await submit(303,[{...assignment,version:1,revoke:true}]);
+        await submit(303,[{...assignment,version:2}]);
+      }
+    }
+    if (authorized && (plan.confirmed_before_filing.includes(s.id) || venueGrant && s.id==='D16')) {
       const proposed=await core.adminCall(actor.id,'confirmEventReport',{key,program});
       assert.equal(proposed.status,'awaiting_approval');
       await core.adminCall(actor.id,'authorizeMissing',{id:proposed.id,revision:proposed.evidence.revision,enabled:true});
@@ -120,7 +172,7 @@ for (const authorized of [false,true]) test('Twenty participant disputes with ma
   assert.equal(next.length+first.length,source.payments.length);
   assert.deepEqual(await page('tx='+first[9].tx),[first[9]]);
   assert.deepEqual(await page('after='+next[0].tx),[]);
-  const byProgram=p=>records[p].s;
+  const byProgram=p=>programs[p];
   net.snapshot=async a=>{
     const v=structuredClone(await snapshot(a));
     v.rewards=v.rewards.filter(x=>!byProgram(x.program).recordedPaid);
@@ -166,7 +218,7 @@ for (const authorized of [false,true]) test('Twenty participant disputes with ma
   for(const [id,status] of Object.entries(results))
     assert.equal(status,paid.includes(id)?'already_paid':id==='D09'?'resolved':'in_review',id);
   assert.equal(parallel[0]+parallel[1],paid.length+1);
-  const restarted=integration({repo,net,seed,env,ledger,data});
+  const restarted=integration({repo,net,seed,env,ledger,provider,data});
   assert.equal(await restarted.reconcileClaims(e=>{throw e;}),0);
   const after=await snapshot(address);
   const unchanged=await ledger.rewardSnapshot();
@@ -191,6 +243,106 @@ for (const authorized of [false,true]) test('Twenty participant disputes with ma
     assert.match(item.resolution,/выгрузке/);
     assert.equal(item.tx,report.tx);
     assert.equal(item.amount,s.amount);
+  }
+  if (expanded) {
+    const idOf=name=>records.find(row=>row.s.id===name).id;
+    const card=async name=>(await rest('reports?telegram_user_id=101&report_id='+idOf(name))).items[0];
+    const verify=(token,status=200)=>rest('reports/choice',{...member,token},status);
+    const click=(await card('D20')).receipt_choices.receipt;
+    assert.equal((await verify(click)).amount,6);
+    await verify(click,409);
+    for (const [name,text] of [['D12','2024-01-12 14:00 16:00'],['D13','проверить роль']]) {
+      const item=await card(name);
+      await rest('reports/reply',{...member,id:item.report_id,revision:item.revision,text});
+    }
+    assert.equal(await run(),2);
+    assert.match((await card('D12')).resolution,/Вне расписания 60 мин/);
+    assert.match((await card('D13')).resolution,/роли № 1 подтверждены/);
+    const actualBefore=await rewards();
+    const first=await card('D16');
+    assert.equal(first.status,'in_review');
+    assert.equal((await snapshot(address)).programs[first.venue_program].left,36);
+    const venue={id:first.report_id,token:first.venue_token};
+    const body={...member,venue,program:second,topic:'reward',text:'Не пришли листики'};
+    const staleKey='venue-choice:'+first.report_id;
+    const valid=await repo.getSetting(staleKey);
+    await repo.setSetting(staleKey,{...valid,expires:0});
+    await rest('reports',body,409);
+    venue.token=(await card('D16')).venue_token;
+    assert.notEqual(venue.token,valid.token);
+    await rest('reports',{...body,venue:{...venue,token:'a'.repeat(32)}},409);
+    await rest('reports',{...body,program:first.venue_program},409);
+    if (endpoint) {
+      await telegram({PSH_FIRST:first.report_id});
+    } else {
+      await rest('reports',body,201);
+      assert.equal(await run(),0);
+      const confirm={...member,id:first.report_id,token:(await card('D16')).venue_confirm};
+      await rest('reports/venues',confirm);
+    }
+    await rest('reports',body,409);
+    const pair=await repo.disputes.pair(first.report_id);
+    assert.ok(pair.confirmed_at);
+    const confirm={...member,id:first.report_id,token:pair.selection.token};
+    await rest('reports/venues',{...confirm,...author(202)},409);
+    await rest('reports/venues',confirm,409);
+    assert.equal(await run(),0); // Corrupt 2 PSH projection cannot authorize a payment.
+    assert.equal((await card('D16')).status,'in_review');
+    assert.equal((await snapshot(address)).me.balance,after.me.balance);
+    // Re-read the real contract after the faulty view was detected.
+    net.snapshot=snapshot;
+    if (!venueGrant) {
+      assert.equal(await restarted.reconcileClaims(e=>{throw e;}),0);
+      assert.equal(await run(),0);
+      const current=await card('D16');
+      assert.equal(current.status,'in_review');
+      assert.match(current.venue_note,/Нет действующего предварительного разрешения/);
+      assert.equal((await repo.getCase(pair.second_case)).status,'in_review');
+      assert.equal((await snapshot(address)).me.balance,after.me.balance);
+      assert.deepEqual((await rewards()).payments,actualBefore.payments);
+      const statuses={};
+      for (const {id,s} of records) statuses[s.id]=(await repo.getCase(id)).status;
+      assert.deepEqual(statuses,{...results,D12:'resolved',D13:'resolved',D20:'already_paid'});
+      t.diagnostic('With original grants and additional evidence: 18/20. D16 and D19 open.');
+      return;
+    }
+    assert.equal(await restarted.reconcileClaims(e=>{throw e;}),1);
+    assert.equal(await run(),0);
+    assert.equal((await snapshot(address)).me.balance,after.me.balance+6);
+    assert.equal((await rewards()).payments.length,actualBefore.payments.length+1);
+    assert.match((await card('D16')).resolution,/Обе выплаты подтверждены/);
+    assert.equal((await repo.getCase(pair.second_case)).status,'resolved');
+    const final={};
+    for (const {id,s} of records) final[s.id]=(await repo.getCase(id)).status;
+    assert.deepEqual(final,{...results,D12:'resolved',D13:'resolved',D16:'resolved',D20:'already_paid'});
+    assert.equal((await db.pool.query('SELECT * FROM case_resolutions WHERE case_id = ANY($1)',[
+      ['D12','D13','D16','D20'].map(idOf)])).rowCount,4);
+    t.diagnostic('Added prior evidence and authorization. 19/20, D19 open. Second venue counted once.');
+    // Separate negative control after scoring: two hours actually eligible.
+    const {program}=records.find(row=>row.s.id==='D12');
+    const changed={kind:'visit',program,wallet:address,role:1,period:'2024-01-12 15:00 17:00',version:1,complete:true};
+    await rest('reviews/records',{...author(202),items:[changed]});
+    const {report_id:id}=await rest('reports',{...member,program,topic:'reward',text:'Мне не учли второй час'},201);
+    const [item]=(await rest('reports?telegram_user_id=101&report_id='+id)).items;
+    await rest('reports/reply',{...member,id,revision:item.revision,text:changed.period});
+    assert.equal(await run(),0);
+    // Enabling an external issuer earlier would disable the local recovery path under test.
+    process.env.PSH_ISSUER_TOKEN=env.PSH_ISSUER_TOKEN=random();
+    const corrections=async()=>{
+      const res=await http.app.inject({method:'POST',url:'/api/v1/agents/issuer/tools/list_corrections',
+        headers:{host:'127.0.0.1:4184',authorization:'Bearer '+env.PSH_ISSUER_TOKEN},payload:{}});
+      assert.equal(res.statusCode,200);
+      return res.json().items;
+    };
+    const [issue]=await corrections();
+    assert.equal(issue.report_id,id);
+    assert.equal(issue.difference,5);
+    assert.equal((await repo.getCase(id)).status,'in_review');
+    await rest('reviews/records',{...author(202),items:[{...changed,revoke:true,version:2}]});
+    assert.deepEqual(await corrections(),[]);
+    assert.equal(await run(),0);
+    assert.equal((await snapshot(address)).me.balance,after.me.balance+6);
+    return;
   }
   if (!authorized) {
     assert.deepEqual(await rewards(),source);

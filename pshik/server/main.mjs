@@ -81,7 +81,7 @@ try {
   await net.ensureShopPartner();
   if (!initialized) await repo.setSetting('chain_ready', true);
   const ledger = agentLedger(net, provider);
-  const core = integration({ repo, net, seed, ledger, data:management });
+  const core = integration({ repo, net, seed, ledger, provider, data:management });
   const payments = shopPayments(management, net);
   const events = managedEvents({ data: management, repo, net, core, attendance, seedCount: seed.programs.length });
   server = await buildHttp({ ledger, repo, data: management, payments, events, net, core, root, origin, listenHost, port,

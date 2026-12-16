@@ -222,6 +222,17 @@ class ReceiptChoices(BaseModel):
     duration: ChoiceToken
 
 
+class JournalResult(BaseModel):
+    versions: list[int]
+
+
+class VenueResult(BaseModel):
+    accepted: Literal[True]
+
+
+VenueToken = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_-]{32}$")]
+
+
 class ReportSummary(BaseModel):
     model_config = ConfigDict(strict=True)
 
@@ -236,6 +247,10 @@ class ReportSummary(BaseModel):
     choice_program: int | None = Field(default=None, ge=0)
     receipt_choices: ReceiptChoices | None = None
     selected_subject: Literal["receipt", "amount", "duration"] | None = None
+    venue_token: VenueToken | None = None
+    venue_confirm: VenueToken | None = None
+    venue_note: str | None = None
+    evidence_note: str | None = None
     venue_program: int | None = Field(default=None, ge=0, le=2**53-1)
     registration_change: RegistrationChange | None = None
     time_breakdown: TimeBreakdown | None = None
@@ -346,6 +361,10 @@ class Backend(Protocol):
 
     async def get_history(self, *, telegram_user_id: int) -> History | None: ...
 
+    async def register_records(self, uid: int, items: list[dict]) -> list[int]: ...
+
+    async def confirm_venues(self, uid: int, report_id: str, token: str) -> None: ...
+
     async def choose_receipt(self, *, telegram_user_id: int, token: str) -> ReportSummary: ...
 
     async def reply_to_case(self, *, telegram_user_id: int, report_id: str, revision: str, text: str) -> ReportSummary: ...
@@ -360,7 +379,7 @@ class Backend(Protocol):
     async def create_report(
         self, *, telegram_user_id: int, chat_id: int, text: str, request_id: str,
         demo_case: DemoCase | None = None, topic: ReportTopic | None = None, ref: str | None = None,
-        program: int | None = None,
+        program: int | None = None, venue: dict[str, str] | None = None,
     ) -> ReportReceipt: ...
 
     async def ask_arbiter(
@@ -392,6 +411,12 @@ class StubBackend:
             ]
         )
 
+    async def register_records(self, uid: int, items: list[dict]) -> list[int]:
+        raise ReportRejected
+
+    async def confirm_venues(self, uid: int, report_id: str, token: str) -> None:
+        raise ReportRejected
+
     async def choose_receipt(self, *, telegram_user_id: int, token: str) -> ReportSummary:
         raise ReportRejected
 
@@ -410,7 +435,7 @@ class StubBackend:
     async def create_report(
         self, *, telegram_user_id: int, chat_id: int, text: str, request_id: str,
         demo_case: DemoCase | None = None, topic: ReportTopic | None = None, ref: str | None = None,
-        program: int | None = None,
+        program: int | None = None, venue: dict[str, str] | None = None,
     ) -> ReportReceipt:
         return ReportReceipt(report_id="demo", status="accepted")
 
@@ -511,6 +536,19 @@ class HttpBackend:
             params={"telegram_user_id": telegram_user_id, "limit": HISTORY_LIMIT},
         )
 
+    async def register_records(self, uid: int, items: list[dict]) -> list[int]:
+        response = await self._request("POST", "reviews/records", JournalResult,
+                                       body={"telegram_user_id": uid, "chat_id": uid, "items": items})
+        if response is None or len(response.versions) != len(items):
+            raise BackendError
+        return response.versions
+
+    async def confirm_venues(self, uid: int, report_id: str, token: str) -> None:
+        response = await self._request("POST", "reports/venues", VenueResult,
+                                       body={"telegram_user_id": uid, "chat_id": uid, "id": report_id, "token": token})
+        if response is None:
+            raise BackendError
+
     async def choose_receipt(self, *, telegram_user_id: int, token: str) -> ReportSummary:
         result = await self._request("POST", "reports/choice", ReportSummary,
                                      body={"telegram_user_id": telegram_user_id, "chat_id": telegram_user_id,
@@ -556,9 +594,11 @@ class HttpBackend:
     async def create_report(
         self, *, telegram_user_id: int, chat_id: int, text: str, request_id: str,
         demo_case: DemoCase | None = None, topic: ReportTopic | None = None, ref: str | None = None,
-        program: int | None = None,
+        program: int | None = None, venue: dict[str, str] | None = None,
     ) -> ReportReceipt:
         body = {"telegram_user_id": telegram_user_id, "chat_id": chat_id, "text": text}
+        if venue is not None:
+            body["venue"] = venue
         if demo_case is not None:
             body["demo_case"] = demo_case
         if topic is not None:

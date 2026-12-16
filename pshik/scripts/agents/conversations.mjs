@@ -1,3 +1,5 @@
+import { venueCard } from './venue-workflow.mjs';
+import { assessmentKey } from './participation-journal.mjs';
 import { summary } from '../integration.mjs';
 import { receiptChoices } from './choice-receipt.mjs';
 import { digest } from './analysis.mjs';
@@ -81,6 +83,7 @@ export function conversations({repo,net,ledger,reviewers,data},reader) {
           (!c.ref || c.ref.toLowerCase()===current.r.tx.toLowerCase()))
         Object.assign(result,{amount:current.r.amount,tx:current.r.tx});
     }
+    if (c.status==='resolved' && c.tx && /^0x[0-9a-f]{64}$/i.test(c.tx)) result.tx=c.tx;
     if (!open(c)) return result;
     const input=await subject(repo,c);
     const thread=await readThread(repo,input);
@@ -91,6 +94,8 @@ export function conversations({repo,net,ledger,reviewers,data},reader) {
         result.minimum_time={seconds:facts.attendance.seconds,required:facts.attendance.minimum};
       if (multipleVenues(c.text)) result.venue_program=c.program;
     }
+    if (multipleVenues(c.text) || (repo.disputes && await repo.disputes.pair(c.id)))
+      await venueCard(repo,input,uid,result);
     if (facts.payments?.revision_mismatch) result.payment_revision_mismatch=true;
     if (pending(facts)) result.check_pending=true;
     const offer=thread ? undefined : await choices.offer(input,uid);
@@ -111,7 +116,15 @@ export function conversations({repo,net,ledger,reviewers,data},reader) {
       }
     } else if (topic && (topic==='clarify' || offer?.selected || facts.payments?.confirmed) && !result.discrepancy) {
       result.question=questions[topic];
+      if (repo.disputes && !requiresReview(c.text)) {
+        if (topic==='duration') result.question+=' Формат ГГГГ-ММ-ДД ЧЧ:ММ ЧЧ:ММ по Екатеринбургу.';
+        if (topic==='amount' && /ставк|рол[ьи]|помогал/iu.test(c.text)) result.question+=' Для сверки назначения ответьте «проверить роль».';
+      }
       result.revision=input.revision;
+    }
+    if (repo.disputes && thread) {
+      const audit=await repo.getSetting(assessmentKey(c.id));
+      if (audit?.revision===input.revision) result.evidence_note=audit.text;
     }
     return result;
   }
@@ -155,7 +168,9 @@ export function conversations({repo,net,ledger,reviewers,data},reader) {
       const input=await subject(db,await db.getCase(id));
       if (input.revision!==revision || input.c.address!==owner || await readThread(db,input))
         reject('stale_question',409);
-      await db.setSetting(revisionKey(id),{revision,selected:current.selected_subject,text:text.trim(),received:Date.now(),
+      const binding=(await db.lockTelegramBinding?.(uid,owner))?.binding_id;
+      if (db.disputes && !binding) reject('link_changed',409);
+      await db.setSetting(revisionKey(id),{revision,uid,binding,selected:current.selected_subject,text:text.trim(),received:Date.now(),
         pendingBasis:input.r?.status==='pending' ? pendingBasis(input) : undefined});
     });
     const result=await describe(await repo.getCase(id),uid);

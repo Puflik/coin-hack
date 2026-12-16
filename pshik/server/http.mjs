@@ -201,6 +201,15 @@ export async function buildHttp({ ledger, repo, data, payments, events, net, cor
   addRest('GET', 'reports', { querystring: Type.Object({ ...TelegramQuery.properties,
     page: Type.Optional(Text), report_id: Type.Optional(Text), reply_code: Type.Optional(Text) }) });
   addRest('GET', 'reports/programs', { querystring: TelegramQuery });
+  const venue=Type.Object({id:Type.String({maxLength:64,minLength:1}),
+    token:Type.String({pattern:'^[a-zA-Z0-9_-]{32}$'})},{additionalProperties:false});
+  addRest('POST','reports/venues',{summary:'Подтвердить предмет проверки по двум мероприятиям',
+    body:Type.Object({...PrivateChat,...venue.properties},{additionalProperties:false})});
+  const journalEntry=Type.Object({kind:Type.Union([Type.Literal('visit'),Type.Literal('assignment')]),
+    program:Integer,wallet:Address,version:Integer,role:Type.Optional(Integer),period:Type.Optional(Text),
+    complete:Type.Optional(Type.Boolean()),revoke:Type.Optional(Type.Boolean())},{additionalProperties:false});
+  addRest('POST','reviews/records',{summary:'Записать или отозвать подтверждения ответственного за мероприятие',
+    body:Type.Object({...PrivateChat,items:Type.Array(journalEntry,{minItems:1,maxItems:25})},{additionalProperties:false})});
   addRest('POST', 'reports/choice', {
     summary: 'Уточнить предмет обращения в Telegram или проверить имеющуюся квитанцию',
     body: Type.Object({ ...PrivateChat, token: Type.String({pattern:'^[a-f0-9]{24}[A-Za-z0-9_-]{24}$'}) },
@@ -213,7 +222,7 @@ export async function buildHttp({ ledger, repo, data, payments, events, net, cor
   addRest('POST', 'agents/:role/tools/:tool', { params: Type.Object({
     role: Type.String({ pattern: '^(arbiter|issuer|auditor)$' }), tool: Type.String({ pattern: '^[a-z_]+$' }),
   }), body: JsonObject });
-  addRest('POST', 'reports', { body: Type.Object({ ...PrivateChat, text: Text, program: Type.Optional(Integer), topic: Type.Optional(Text), ref: Type.Optional(Type.Union([Text, Type.Null()])) }) });
+  addRest('POST', 'reports', { body: Type.Object({ ...PrivateChat, text: Text, venue: Type.Optional(venue), program: Type.Optional(Integer), topic: Type.Optional(Text), ref: Type.Optional(Type.Union([Text, Type.Null()])) }) });
   // Only the Telegram Login service can attest an identity after OIDC confirmation.
   // Never accept a wallet address or a client-supplied account from the browser.
   app.post('/api/v1/links/confirm', { bodyLimit: 512, onRequest: restHeaders, schema: {

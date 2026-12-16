@@ -1,5 +1,6 @@
 // Conditional permission for ONE issuer-reviewed attendance revision. Capturing
 // the permission when filing prevents a new grant from reviving old messages.
+import { confirmedPair } from './venue-workflow.mjs';
 import { randomUUID } from 'node:crypto';
 import { isReceiptClaim, isUnclearReceiptQuery } from './intent.mjs';
 import { readThread, subject } from './investigations.mjs';
@@ -43,13 +44,14 @@ export async function rememberGrant(db,claim,report) {
   if (grant) await db.setSetting(claimKey(claim.id),{proposal:proposal.id,grant:grant.id});
 }
 
-export async function pendingPayment(db,c) {
+export async function pendingPayment(db,c,pairId) {
   if (c.status!=='in_review' || c.evidence || c.ref || !['site','telegram'].includes(c.source) ||
       c.topic!=='reward' || !Number.isSafeInteger(c.program)) return;
   const link=await db.getSetting(claimKey(c.id));
   if (!link) return;
   const input=await subject(db,c);
-  if (!isReceiptClaim(c.text)) {
+  if (!await confirmedPair(db,c,pairId)) return;
+  if (!pairId && !isReceiptClaim(c.text)) {
     if (!isUnclearReceiptQuery(c.text)) return;
     const thread=await readThread(db,input);
     if (!thread?.text || !isReceiptClaim(thread.text)) return;
@@ -58,13 +60,15 @@ export async function pendingPayment(db,c) {
   if (!matches(proposal,input.r) || proposal.address!==c.address || proposal.program!==c.program) return;
   const grant=await permission(db,proposal);
   if (!grant || grant.id!==link.grant || grant.amount!==input.r.expected) return;
-  return {grant,proposal,claim:c.id};
+  return {grant,proposal,claim:c.id,...(pairId && {pairId})};
 }
 
 export async function consumeGrant(db,authorization) {
   const {claim,grant}=authorization;
-  await db.lockCase(claim);
-  const current=await pendingPayment(db,await db.getCase(claim));
+  if (authorization.pairId)
+    assertCurrent(await confirmedPair(db,{id:claim},authorization.pairId,true));
+  else await db.lockCase(claim);
+  const current=await pendingPayment(db,await db.getCase(claim),authorization.pairId);
   assertCurrent(current?.grant.id===grant.id);
   await db.setSetting(key(grant.revision),{...grant,claim,used:Date.now()});
 }

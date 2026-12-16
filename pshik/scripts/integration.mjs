@@ -1,5 +1,7 @@
 // Бизнес-логика Пшика: обращения, арбитраж, привязка Telegram, права оператора.
 // Чистый модуль без HTTP — HTTP-маршрутизацию ведёт api.mjs.
+import { reconcileParticipation } from './agents/participation-journal.mjs';
+import { linkVenue, reconcileVenues } from './agents/venue-workflow.mjs';
 import { rememberGrant, pendingPayment, consumeGrant, changePermission } from './agents/authorization.mjs';
 import { issuerCheck, reconcileDispute, verifyDecision } from './agents/settlement.mjs';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -26,8 +28,8 @@ export const summary = (c) => ({
   created_at: new Date(c.createdAt * 1000).toISOString(),
 });
 
-export function integration({ repo, net, seed, ledger, data:management, env = process.env }) {
-  const ports = {repo,net,ledger,data:management};
+export function integration({ repo, net, seed, ledger, provider, data:management, env = process.env }) {
+  const ports = {repo,net,ledger,provider,data:management};
   const cases = repo.listCases;
   const admin = repo.isAdmin;
   const get = async (id, data = repo) => await data.getCase(id) || fail(404, 'report_not_found');
@@ -41,14 +43,14 @@ export function integration({ repo, net, seed, ledger, data:management, env = pr
         !timingSafeEqual(Buffer.from(hash(secret)), Buffer.from(hash(supplied)))) fail(401, 'unauthorized');
   }
 
-  async function postReport(owner, text, key, source = 'telegram', topic = 'reward', ref = '', program) {
+  async function postReport(owner, text, key, source = 'telegram', topic = 'reward', ref = '', program, venue) {
     text = typeof text === 'string' ? text.trim() : '';
     if (!text || text.length > 2000 || typeof key !== 'string' || !key || key.length > 200) fail(422, 'invalid_report', 'Проверьте текст обращения');
     if (!topics.has(topic) || typeof ref !== 'string' || ref.length > 120) fail(422, 'invalid_report', 'Проверьте тему и номер операции');
     if (topic === 'reward' && source === 'site' && (!Number.isInteger(program)
       || !(seed.programs[program] || await net.getProgram?.(program)))) fail(422, 'invalid_report', 'Выберите мероприятие');
     if (topic !== 'reward') program = undefined;
-    const fingerprint = hash(JSON.stringify(program === undefined ? [text, topic, ref] : [text, topic, ref, program]));
+    const fingerprint = hash(JSON.stringify(venue ? [text,topic,ref,program,venue] : program === undefined ? [text, topic, ref] : [text, topic, ref, program]));
     return repo.transaction(async (data) => {
       await data.lockWallet(owner);
       const existing = await data.getRequest(owner, source, key);
@@ -73,6 +75,7 @@ export function integration({ repo, net, seed, ledger, data:management, env = pr
           await rememberGrant(data,c,report);
         }
       }
+      if (venue) await linkVenue(data,c,venue);
       await data.saveRequest(owner, source, key, fingerprint, c.id);
       return { c, created: true };
     });
@@ -410,6 +413,12 @@ export function integration({ repo, net, seed, ledger, data:management, env = pr
       let closed = 0;
       for (const c of await cases({reconciliation:true})) {
         try {
+          const pair=await repo.disputes?.pair(c.id);
+          if (pair) {
+            if (pair.first_case===c.id && await reconcileVenues(ports,pair,pendingPayment,approve)) closed++;
+            continue;
+          }
+          if (await reconcileParticipation(ports,c)) { closed++; continue; }
           const authorization=await pendingPayment(repo,c);
           if (authorization) {
             const {grant,proposal}=authorization;

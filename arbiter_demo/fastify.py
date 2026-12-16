@@ -132,6 +132,10 @@ async def run(args):
                     raise Unavailable
                 return result
 
+        if getattr(args, "corrections", False):
+            report = await invoke("list_corrections", {})
+            print(json.dumps(report, ensure_ascii=False))
+            return report
         if args.investigate:
             try:
                 records = read_records(args.records)
@@ -158,8 +162,11 @@ if __name__ == "__main__":
     parser.add_argument("--apply", action="store_true", help="Сохранить рекомендации или сводку проверки.")
     parser.add_argument("--interval", type=int, default=0, help="Секунды между проходами (5–3600). Без флага один проход.")
     parser.add_argument("--investigate", action="store_true", help="Проверить открытые споры без записи решений.")
+    parser.add_argument("--corrections", action="store_true", help="Показать расхождения по оплаченным табелям.")
     parser.add_argument("--records", type=Path, help="Сверить локальную выгрузку документов с открытыми спорами.")
     args = parser.parse_args()
+    if args.corrections and (args.role != "issuer" or args.apply or args.interval or args.investigate):
+        parser.error("--corrections доступен только для одного прохода issuer без --apply.")
     if args.records and not args.investigate:
         parser.error("--records требует --investigate.")
     if args.investigate and (args.role != "arbiter" or args.apply or args.interval):

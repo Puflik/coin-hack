@@ -17,6 +17,7 @@ const tool = (name, description, properties = {}) => ({
 
 const registry = {
   issuer: [
+    tool('list_corrections', 'Расхождения по уже выплаченным наградам для сверки без перевода'),
     tool('list_applications', 'Заявки организатора, ожидающие проверки'),
     tool('get_application', 'Роль и версия подтверждённой заявки', report),
     tool('get_attendance', 'Подтверждённое время по сменам', report),

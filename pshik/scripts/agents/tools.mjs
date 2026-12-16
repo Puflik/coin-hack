@@ -1,3 +1,4 @@
+import { corrections } from './participation-journal.mjs';
 import { eligibleReward } from './settlement.mjs';
 import { randomUUID, createHash, timingSafeEqual } from 'node:crypto';
 import { reconcile } from './reconciliation.mjs';
@@ -55,6 +56,7 @@ export function agentTools({repo,ledger,core},reader) {
   return async function invoke(role,name,args) {
     validate(role,name,args);
     if (role==='auditor') return auditor(name,args);
+    if (role==='issuer' && name==='list_corrections') return corrections(repo);
     if (investigationTools.has(name)) return reader.investigation(name,args);
     if (name==='list_cases' || name==='list_applications')
       return {items:(await repo.listCases({queue:true})).filter(c=>ownerRole(c)===role).map(core.evidence)};

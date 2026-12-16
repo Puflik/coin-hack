@@ -1,3 +1,4 @@
+import { disputeDb } from './dispute-db.mjs';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { ethers } from 'ethers';
@@ -293,7 +294,7 @@ export function repository(db) {
     },
     listReports, listCases, setChallenge, takeChallenge,
   };
-  return { lockTelegramBinding, telegramStatus, unlinkTelegram, enabledAlerts, alertBinding, saveAlerts, eventReviewers, reviewPrograms, assignReviewer, recordResolution,
+  return { disputes:disputeDb(one), lockTelegramBinding, telegramStatus, unlinkTelegram, enabledAlerts, alertBinding, saveAlerts, eventReviewers, reviewPrograms, assignReviewer, recordResolution,
     store, transaction, getProfile, saveProfile, getAccount, accountForWallet, saveAccount, isAdmin, grantOperator,
     revokeOperator, sessionOwner, addSession, deleteSession, purgeExpiredLogin, linkedWallet, telegramLink, getCase, lockCase,
     listCases, saveCase, getReport, listReports, listProgramReports, attendanceCases, saveReport, saveRevision, saveRecommendation, enqueueReview, claimReview,

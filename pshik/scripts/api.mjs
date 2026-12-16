@@ -1,6 +1,8 @@
 // Публичный REST API «Пшик» (/api/v1).
 // Чистый маршрутизатор: аутентификация, валидация входа, сериализация ответа.
 // Бизнес-логику (апелляции, арбитраж, линковка) берёт из integration.mjs.
+import { registerRecords } from './agents/participation-journal.mjs';
+import { confirmVenues } from './agents/venue-workflow.mjs';
 import { randomUUID } from 'node:crypto';
 import { investigations } from './agents/investigations.mjs';
 import { conversations, reviewerGrants } from './agents/conversations.mjs';
@@ -91,6 +93,8 @@ export function createApi({ repo, net, core, ledger, data, env = process.env }) 
       return Math.min(max, value);
     };
 
+    if (post && route === 'reviews/records') return ok(await registerRecords(options,id,owner,body.items));
+    if (post && route === 'reports/venues') return ok(await confirmVenues(repo,id,owner,body));
     if (post && route === 'reports/choice') return ok(await threads.choose(id,owner,body.token));
     if (post && route === 'reports/reply') return ok(await threads.clarify(id,owner,body));
     if (post && route === 'reviews/reply') return ok(await threads.answer(id,owner,body));
@@ -142,6 +146,7 @@ export function createApi({ repo, net, core, ledger, data, env = process.env }) 
         body.topic ?? 'other',
         typeof body.ref === 'string' ? body.ref.trim() : body.ref ?? '',
         body.program,
+        body.venue && {id:body.venue.id,token:body.venue.token,uid:id},
       );
       return [created ? 201 : 200, { report_id: c.id, status: 'accepted' }];
     }

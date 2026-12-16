@@ -1,4 +1,6 @@
 import asyncio
+import base64
+from uuid import UUID
 import logging
 import re
 import unicodedata
@@ -15,6 +17,7 @@ from aiogram.types import (
     CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, Message, ReplyKeyboardMarkup, User,
 )
 
+from .journal import journal
 from .pairing import pair_button, pair_request
 from .alerts import RewardWatcher, parse_button, rewards
 from .backend import (
@@ -194,6 +197,7 @@ def create_router(*, has_demo_cases: bool = False, is_pshik: bool = False) -> Ro
     router.message.register(start, CommandStart())
     if is_pshik:
         router.callback_query.register(pair_button, F.data.regexp(r"^(?:cancel)?pair:[a-zA-Z0-9_-]{32}$"))
+        router.message.register(journal, menu_states, Command("journal"))
         router.message.register(checks, StateFilter(None), Command("checks"))
         router.message.register(reviews, StateFilter(None), Command("reviews", "reviewed", "reviews_on", "reviews_off"))
         router.callback_query.register(follow_button, F.data.startswith("follow:"))
@@ -201,6 +205,7 @@ def create_router(*, has_demo_cases: bool = False, is_pshik: bool = False) -> Ro
         router.message.register(link_wallet, Command("link"))
         router.message.register(notifications, Command("notify_on", "notify_off"))
         router.callback_query.register(receipt_button, F.data.startswith("receipt:"))
+        router.callback_query.register(venue_check, F.data.startswith("both:"))
         router.callback_query.register(venue_button, F.data.startswith("venue:"))
         router.callback_query.register(reward_button, F.data.startswith("reward:"))
         router.message.register(reply_to_case, menu_states, Command("reply"))
@@ -547,6 +552,8 @@ async def show_reports(message: Message, event_from_user: User, backend: Backend
             block += "\n" + (report.text if len(report.text) <= 200 else report.text[:199] + "…")
         if report.status in {"waiting_member", "in_review", "needs_review"} and (question := clarification(report)):
             block += "\n" + question
+        if report.evidence_note:
+            block += "\n" + report.evidence_note
         if report.status == "resolved" and report.resolution:
             block += f"\n{report.resolution}"
         if report.status in {"already_paid", "resolved"} and report.revision:
@@ -614,7 +621,37 @@ def venue_case(report: ReportSummary | None) -> bool:
                 and report.venue_program is not None and len(report.report_id) <= 58)
 
 
+async def venue_check(query: CallbackQuery, backend: Backend) -> None:
+    message = query.message
+    match = re.fullmatch(r"both:([a-zA-Z0-9_-]{22}):([a-zA-Z0-9_-]{32})", query.data or "")
+    if (not match or not isinstance(message, Message) or message.chat.type != ChatType.PRIVATE
+            or message.chat.id != query.from_user.id):
+        await query.answer("Откройте обе смены в личном чате.")
+        return
+    await query.answer()
+    report_id = str(UUID(bytes=base64.urlsafe_b64decode(match[1] + "==")))
+    try:
+        await backend.confirm_venues(query.from_user.id, report_id, match[2])
+    except BackendError:
+        await message.answer("Выбор недоступен. Проверьте статус в разделе «Мои обращения».")
+        return
+    await message.answer("Обе смены переданы на сверку. Результат появится в «Моих обращениях».")
+
+
 async def offer_venues(message: Message, reports: list[ReportSummary]) -> None:
+    for report in reports:
+        if not report.venue_note:
+            continue
+        markup = None
+        if report.venue_confirm:
+            try:
+                short = base64.urlsafe_b64encode(UUID(report.report_id).bytes).decode().rstrip("=")
+            except ValueError:
+                continue
+            button = InlineKeyboardButton(text="Проверить оба поступления",
+                                          callback_data=f"both:{short}:{report.venue_confirm}")
+            markup = InlineKeyboardMarkup(inline_keyboard=[[button]])
+        await message.answer(report.venue_note, reply_markup=markup)
     options = [[InlineKeyboardButton(text=f"Другое мероприятие · по делу {r.report_id[:8]}",
                                      callback_data="venue:" + r.report_id)] for r in reports if venue_case(r)]
     if options:
@@ -652,7 +689,8 @@ async def venue_button(query: CallbackQuery, state: FSMContext, backend: Backend
         await message.answer("Нет других доступных мероприятий для отдельной проверки.", reply_markup=MENU)
         return
     await state.set_data({"report": {"topic": "reward"}, "programs": programs,
-                          "venue_source": (source.report_id, source.venue_program), "titles": titles})
+                          "venue_source": (source.report_id, source.venue_program),
+                          "venue_token": source.venue_token, "titles": titles})
     await state.set_state(Report.reference)
     await prompt_reference(message, state)
 
@@ -747,8 +785,10 @@ async def read_report_reference(message: Message, state: FSMContext) -> None:
     await state.update_data(report=report)
     await state.set_state(Report.description)
     if "venue_source" in data:
-        await message.answer(f"{reference}\nОпишите работу только на этом мероприятии. Укажите площадку, дату и время. "
-                             "Сообщение отправится отдельным обращением.", reply_markup=REPORT_MENU)
+        keyboard = ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="Не пришли листики")],
+                                                [KeyboardButton(text=CANCEL)]], resize_keyboard=True)
+        await message.answer(f"{reference}\nЕсли проверяем только поступление, выберите «Не пришли листики». "
+                             "Если спор о расчёте, опишите работу, дату и часы отдельно.", reply_markup=keyboard)
         return
     await message.answer(REPORT_PROMPT, reply_markup=REPORT_MENU)
 
@@ -781,8 +821,9 @@ async def open_help(message: Message, state: FSMContext, backend: Backend) -> No
     await message.answer(text, reply_markup=HELP_MENU)
 
 
-async def show_bot_guide(message: Message) -> None:
-    await message.answer(BOT_GUIDE, reply_markup=HELP_MENU)
+async def show_bot_guide(message: Message, backend: Backend) -> None:
+    extra = "\nОтветственным за мероприятие доступен журнал смен и назначений — /journal." if backend.is_pshik else ""
+    await message.answer(BOT_GUIDE + extra, reply_markup=HELP_MENU)
 
 
 async def read_arbiter_question(
@@ -898,7 +939,8 @@ async def submit_description(
         report_id, first = data["venue_source"]
         source = await read_accepted(backend, event_from_user.id, report_id)
         second = report.get("program")
-        if not venue_case(source) or source.venue_program != first or second == first:
+        if not venue_case(source) or source.venue_program != first or second == first or (
+                source.venue_token != data.get("venue_token")):
             await message.answer("Не удалось подтвердить первое обращение. Второе не отправлено. "
                                  "Повторите сообщение или нажмите «Отмена».", reply_markup=REPORT_MENU)
             return
@@ -916,6 +958,8 @@ async def submit_description(
             await message.answer("Список мероприятий изменился. Второе обращение не отправлено. "
                                  "Выберите мероприятие заново через «Мои обращения».", reply_markup=MENU)
             return
+        if source.venue_token:
+            report = {**report, "venue": {"id": report_id, "token": source.venue_token}}
     await state.update_data(report={**report, "text": description, "request_id": request_id}, draft=None)
     await state.set_state(Report.pending)
     await send_report(message, state, event_from_user, backend, description, request_id)
@@ -1008,7 +1052,7 @@ async def send_report(
     message: Message, state: FSMContext, user: User, backend: Backend, description: str, request_id: str
 ) -> None:
     report = (await state.get_data())["report"]
-    case_options = {key: report[key] for key in ("demo_case", "topic", "ref", "program") if key in report}
+    case_options = {key: report[key] for key in ("demo_case", "topic", "ref", "program", "venue") if key in report}
     try:
         receipt = await backend.create_report(
             telegram_user_id=user.id, chat_id=message.chat.id, text=description, request_id=request_id,
