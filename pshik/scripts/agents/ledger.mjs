@@ -1,6 +1,7 @@
 // Server composition supplies only this reader to the agent API. Never forward
 // user input as an RPC method, contract address, log filter or block number.
 import { ethers } from 'ethers';
+import { createExportReader } from './receipt-export.mjs';
 import { createRewardProofReader } from './reward-proof.mjs';
 
 export function agentLedger(net, provider) {
@@ -30,7 +31,7 @@ export function agentLedger(net, provider) {
     return {block:ethers.toNumber(head.number),blockHash:head.hash,
       balanced:iface.decodeFunctionResult('audit',raw)[0],payments};
   }
-  return {readRewardProof, rewardSnapshot() {
+  return {readRewardProof, verifyExport:createExportReader(net,request), rewardSnapshot() {
     return reading ??= snapshot().finally(()=>{reading=undefined;});
   }};
 }

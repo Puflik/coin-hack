@@ -7,6 +7,7 @@ import attendance from '../web/js/attendance.js';
 import seed from '../web/js/seed.js';
 import { compile } from '../scripts/compile.mjs';
 import { integration } from '../scripts/integration.mjs';
+import { inspect } from '../scripts/agents/analysis.mjs';
 import { agentLedger } from '../scripts/agents/ledger.mjs';
 import { startChain, MNEMONIC, CHAIN_ID } from './helpers.mjs';
 
@@ -132,6 +133,19 @@ for (const authorized of [false,true]) test('Twenty participant disputes with ma
     return {...v,payments:v.payments.flatMap(x=>byProgram(x.program).receipts.length
       ?byProgram(x.program).receipts.map((amount,i)=>({...x,amount,tx:i?ethers.id('conflicting transaction'):x.tx})): [x])};
   };
+  const disputed=records.filter(({s})=>['D10','D11'].includes(s.id));
+  const exported=await ledger.rewardSnapshot();
+  for (const {id,key,program,s} of disputed) {
+    const original=source.payments.filter(x=>x.program===program);
+    const rows=exported.payments.filter(x=>x.program===program);
+    assert.deepEqual(original.map(x=>x.amount),[s.amount]);
+    assert.deepEqual(rows.map(x=>x.amount),s.receipts);
+    assert.notDeepEqual(rows,original);
+    assert.equal(new Set(rows.map(x=>x.tx)).size,rows.length);
+    const facts=await inspect(await repo.getCase(id),await repo.getReport(key),net,ledger,data);
+    assert.ok(facts.flags.includes(s.id==='D10'?'amount_conflict':'distinct_transactions'));
+    assert.equal(facts.payments.confirmed,undefined);
+  }
   const run=()=>core.reconcileClaims(e=>{throw e;});
   // The Fastify writer serializes settlement, while independent read-only sweeps
   // may race to close a receipt claim. Exercise both cases.
@@ -147,11 +161,37 @@ for (const authorized of [false,true]) test('Twenty participant disputes with ma
     }
   }
   t.diagnostic(JSON.stringify(results));
-  const paid=['D05','D06','D07','D08','D14','D15','D18'];
+  const paid=['D05','D06','D07','D08','D10','D11','D14','D15','D18'];
   if(authorized) paid.push('D01','D02','D03','D04','D17');
   for(const [id,status] of Object.entries(results))
     assert.equal(status,paid.includes(id)?'already_paid':id==='D09'?'resolved':'in_review',id);
   assert.equal(parallel[0]+parallel[1],paid.length+1);
+  const restarted=integration({repo,net,seed,env,ledger,data});
+  assert.equal(await restarted.reconcileClaims(e=>{throw e;}),0);
+  const after=await snapshot(address);
+  const unchanged=await ledger.rewardSnapshot();
+  for (const {id,key,program,s} of disputed) {
+    const report=await repo.getReport(key);
+    const audit=await repo.getSetting('receipt-export:'+id);
+    assert.equal(audit.kind,s.id==='D10'?'amount':'extra_hash');
+    assert.ok(audit.originalFlags.includes('wallet_credit_conflict'));
+    assert.equal(audit.proof.tx,report.tx);
+    assert.equal(audit.proof.amount,s.amount);
+    assert.deepEqual(audit.exported.map(x=>x.amount),s.receipts);
+    assert.equal(audit.spent,s.amount);
+    assert.equal(audit.left,before.programs[program].left);
+    assert.equal(after.programs[program].left,audit.left);
+    assert.equal((await rewards()).payments.filter(x=>x.program===program).length,1);
+    assert.deepEqual(unchanged.payments.filter(x=>x.program===program),exported.payments.filter(x=>x.program===program));
+    const resolutions=await db.pool.query('SELECT actor, reason FROM case_resolutions WHERE case_id=$1',[id]);
+    assert.equal(resolutions.rowCount,1);
+    assert.equal(resolutions.rows[0].actor,'arbiter');
+    const [item]=(await rest('reports?telegram_user_id=101&report_id='+id)).items;
+    assert.equal(item.resolution,resolutions.rows[0].reason);
+    assert.match(item.resolution,/выгрузке/);
+    assert.equal(item.tx,report.tx);
+    assert.equal(item.amount,s.amount);
+  }
   if (!authorized) {
     assert.deepEqual(await rewards(),source);
     assert.equal((await snapshot(address)).me.balance,before.me.balance);

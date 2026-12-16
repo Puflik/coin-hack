@@ -2,7 +2,7 @@ import { verifyMessage, getAddress, id as keccakText } from 'ethers';
 import { registrationHistory } from './registration-history.mjs';
 import { diagnose, explainAttendance } from './evidence.mjs';
 import { createHash } from 'node:crypto';
-import { disputeQuestion, subjectOf } from './intent.mjs';
+import { disputeQuestion, isReceiptClaim, subjectOf } from './intent.mjs';
 import attendance from '../../web/js/attendance.js';
 import { publication } from './funding.mjs';
 
@@ -70,8 +70,8 @@ export const revisionOf = (c,r) => digest([c.id,c.program,c.address,c.source,c.t
 export const participantCase = c => ['site','telegram'].includes(c?.source) && c.topic==='reward' &&
   ['in_review','needs_review','open'].includes(c.status);
 
-// Only the derived reward list can be incomplete. Never repair a changed amount,
-// identity, basis, wallet credit, ledger row or a second transaction.
+// This path repairs only the derived reward list. It requires an intact
+// ledger and wallet credit. Export discrepancies have a separate claim-only check.
 function recoverable(r,view,facts) {
   const rows=view.rewards.filter(row=>row.program===r.program);
   const payment=facts.payments.rows[0];
@@ -89,7 +89,18 @@ function matchesProof(proof,r) {
     proof.program===r.program && proof.seconds===r.seconds && proof.amount===r.expected && r.amount===r.expected;
 }
 
-export async function inspect(c,r,net,ledger,data,otherPaid=[],topic) {
+export function inspect(c,r,net,ledger,data,otherPaid=[],topic) {
+  return readFacts(c,r,net,ledger,data,otherPaid,topic,false);
+}
+
+// The export exception belongs only to a direct, unambiguous non-receipt
+// complaint. Keep issuer decisions, MCP evidence and audit findings unchanged.
+export function inspectReceiptClaim(c,r,net,ledger,data) {
+  const recover = participantCase(c) && c.status==='in_review' && !c.evidence && isReceiptClaim(c.text);
+  return readFacts(c,r,net,ledger,data,[],undefined,recover);
+}
+
+async function readFacts(c,r,net,ledger,data,otherPaid,topic,recover) {
   if (!Number.isSafeInteger(c.program) || c.program<0) return gap('program_required');
   if (!r) return gap('missing_timesheet');
   if (r.address!==c.address || r.program!==c.program || !r.member ||
@@ -103,7 +114,8 @@ export async function inspect(c,r,net,ledger,data,otherPaid=[],topic) {
     if (snapshot.block!==view.block || !snapshot.blockHash || snapshot.blockHash!==view.blockHash) continue;
     let facts = await adapt(c,r,view,snapshot,net,otherPaid,topic);
     if (!facts.attendance) return facts;
-    let proof;
+    let proof, exportCheck;
+    let payments=snapshot.payments;
     if (r.status==='paid' && recoverable(r,view,facts)) {
       proof=await ledger.readRewardProof(r,view);
       if (matchesProof(proof,r)) {
@@ -115,15 +127,36 @@ export async function inspect(c,r,net,ledger,data,otherPaid=[],topic) {
         }
       }
     }
+    if (recover && r.status==='paid' && ledger.verifyExport &&
+        facts.flags.includes('wallet_credit_conflict') && facts.flags.includes('projection_conflict') &&
+        facts.flags.every(f=>['wallet_credit_conflict','projection_conflict','amount_conflict',
+          'distinct_transactions','repeated_row'].includes(f))) {
+      proof=await ledger.readRewardProof(r,view);
+      if (matchesProof(proof,r)) {
+        exportCheck=await ledger.verifyExport(r,view,snapshot,proof);
+        if (exportCheck) {
+          exportCheck={...exportCheck,originalFlags:[...facts.flags]};
+          // Re-run the ordinary checks on a private copy. Only replace this
+          // member's rows, and only with the verified on-chain operation.
+          payments=payments.filter(x=>x.program!==r.program || x.member!==r.member);
+          payments.push({member:r.member,program:r.program,seconds:proof.seconds,amount:proof.amount,tx:proof.tx});
+          facts=await adapt(c,r,view,{...snapshot,payments},net,otherPaid,topic);
+          if (!facts.attendance) return facts;
+        }
+      }
+    }
     const p = view.programs[c.program];
     // LeafEconomy reserves the published budget once. Only Reward decreases
     // an open program's balance. Closing returns the unused amount separately.
-    const spent = snapshot.payments.filter(x=>x.program===c.program).reduce((sum,x)=>sum+x.amount,0);
+    const spent = payments.filter(x=>x.program===c.program).reduce((sum,x)=>sum+x.amount,0);
     const valid = [spent,p.budget,p.left].every(x=>Number.isSafeInteger(x)&&x>=0) &&
       spent <= p.budget && (p.open ? p.left===p.budget-spent : p.left===0);
     facts.budget.reconciled = valid;
     facts.budget.publication = await publication(p,data,net);
     const status = facts.budget.publication.status;
+    if (exportCheck && (status!=='matched' || exportCheck.spent!==spent ||
+        (await data.getEventByProgram(c.program))?.publication_tx_hash!==exportCheck.publication))
+      return gap('unverified_export');
     if (!valid) facts.flags.push('budget_conflict');
     if (!['seed','matched'].includes(status)) facts.flags.push('publication_'+status);
     if (!valid || !['seed','matched'].includes(status)) {
@@ -140,6 +173,7 @@ export async function inspect(c,r,net,ledger,data,otherPaid=[],topic) {
         facts.next='verify_records';
       } else {
         facts.payments.confirmed=true;
+        if (exportCheck) facts.payments.exportCheck=exportCheck;
         // A receipt can predate reconciliation of the operator's revision.
         // Make the mismatch visible without synthesizing a new revision.
         if (c.evidence?.paid===false) {

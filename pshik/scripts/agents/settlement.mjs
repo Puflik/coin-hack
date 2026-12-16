@@ -1,6 +1,6 @@
 // The issuer validates a signed application. It has no signer, no amount input
 // and no direct access to network writes. Approval is still checked by the core.
-import { inspect, participantCase } from './analysis.mjs';
+import { inspect, inspectReceiptClaim, participantCase } from './analysis.mjs';
 import { isReceiptClaim, isUnclearReceiptQuery } from './intent.mjs';
 import { readThread, subject } from './investigations.mjs';
 import attendance from '../../web/js/attendance.js';
@@ -35,16 +35,23 @@ export async function reconcileDispute(ports, c) {
   if (!isReceiptClaim(c.text) && !(isUnclearReceiptQuery(c.text) && thread?.text && isReceiptClaim(thread.text))) return false;
   const signed = await repo.getSetting('claim-signature:'+c.id);
   if ((signed && signed !== r.signature) || (c.evidence && c.evidence.expected !== r.expected)) return false;
-  const facts = await inspect(claim,r,net,ledger,data);
+  const facts = await inspectReceiptClaim(claim,r,net,ledger,data);
   if (facts.flags.length) return false;
   const paid = facts.payments?.confirmed === true;
   if (!paid && facts.next !== 'explain_minimum') return false;
-  const answer = paid ? 'Зачисление подтверждено квитанцией. Повторная выплата не требуется.'
+  const audit = facts.payments?.exportCheck;
+  if (audit && (signed!==r.signature || (thread && !isReceiptClaim(thread.text)))) return false;
+  const answer = audit ? `По квитанции вам начислено ${r.amount} PSH. В выгрузке обнаружено расхождение. Повторная выплата не требуется.`
+    : paid ? 'Зачисление подтверждено квитанцией. Повторная выплата не требуется.'
     : 'В подписанном табеле меньше 30 минут. Минимальное время для награды — 30 минут.';
   return repo.transaction(async tx => {
     await tx.lockCase(c.id);
     const current = await subject(tx,await tx.getCase(c.id));
     if (current.revision !== revision || (await readThread(tx,current))?.text !== thread?.text) return false;
+    if (audit) {
+      if (await tx.getSetting('claim-signature:'+c.id)!==r.signature) return false;
+      await tx.setSetting('receipt-export:'+c.id,{revision,...audit});
+    }
     if (c.evidence) await tx.finishReview(c.evidence.revision);
     await tx.recordResolution(c.id,'arbiter',answer);
     // Historical recommendations stay in case_recommendations under their original revision.
