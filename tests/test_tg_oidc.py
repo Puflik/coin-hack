@@ -27,7 +27,8 @@ class OIDCTests(unittest.IsolatedAsyncioTestCase):
     def test_only_signed_telegram_id_is_authoritative(self):
         from tg_bot.oidc import verify_id
         self.assertEqual(verify_id(self.sign(), [self.key], "777")["id"], 102)
-        for values in (dict(id=True), dict(id=-10), dict(id="102"), dict(id=None), dict(iss="other"),
+        for values in (dict(id=True), dict(id=-10), dict(id="0102"), dict(id="+102"), dict(id=" 102"),
+                       dict(id="1e2"), dict(id="１０２"), dict(id="0"), dict(id=102.0), dict(id=str(2**52)), dict(id=None), dict(iss="other"),
                        dict(exp=1), dict(aud="123"), dict(aud=["777", "123"]), dict(azp="123"), dict(sub="")):
             with self.subTest(values=values), self.assertRaises((jwt.PyJWTError, ValueError)):
                 verify_id(self.sign(**values), [self.key], "777")
@@ -38,6 +39,16 @@ class OIDCTests(unittest.IsolatedAsyncioTestCase):
         for keys in ([], [self.key, self.key], [{**self.key, "use": "enc"}]):
             with self.assertRaises(ValueError):
                 verify_id(self.sign(), keys, "777")
+
+    def test_signed_decimal_id_and_diagnostics(self):
+        from tg_bot.oidc import verify_id, LoginFailure
+        claims = verify_id(self.sign(id="102", azp=777), [self.key], "777")
+        self.assertIs(type(claims["id"]), int)
+        self.assertEqual(claims["id"], 102)
+        for values, stage in [({"azp": 778}, "authorized_party"), ({"id": ""}, "telegram_user_id"),
+                              ({"sub": ""}, "subject")]:
+            with self.assertRaisesRegex(LoginFailure, "^" + stage + "$"):
+                verify_id(self.sign(**values), [self.key], "777")
 
     async def test_pkce_issuer_and_narrower_grant(self):
         from tg_bot.oidc import TelegramLogin

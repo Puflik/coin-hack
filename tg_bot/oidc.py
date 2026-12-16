@@ -1,6 +1,7 @@
 """Telegram Login, authorization code flow. Never reuse the wallet HTTP session here."""
 import base64
 import hashlib
+import re
 import secrets
 import time
 from dataclasses import dataclass
@@ -19,30 +20,42 @@ class Identity:
     notify: bool
 
 
-def verify_id(token: str, keys: list[dict], client_id: str) -> dict:
-    header = jwt.get_unverified_header(token)
-    kid = header.get("kid")
-    if header["alg"] != "RS256" or not isinstance(kid, str) or not kid:
-        raise ValueError
-    key, = [k for k in keys if k.get("kid") == kid and k.get("kty") == "RSA"
-            and k.get("alg", "RS256") == "RS256" and k.get("use", "sig") == "sig"]
-    public = jwt.PyJWK.from_dict(key, algorithm="RS256").key
-    if public.key_size < 2048:
-        raise ValueError
-    claims = jwt.decode(token, public, algorithms=["RS256"], issuer=ISSUER, audience=client_id,
-                        options={"strict_aud": True, "require": ["iss", "aud", "sub", "exp", "iat", "id"]})
-    # Telegram's opaque OIDC subject is not the numeric Bot API recipient.
-    if not isinstance(claims["sub"], str) or not claims["sub"] or claims.get("azp", client_id) != client_id:
-        raise ValueError
-    if type(claims["id"]) is not int or not 0 < claims["id"] < 2**52:
-        raise ValueError
-    return claims
-
-
 class LoginFailure(ValueError):
     def __init__(self, stage):
         self.stage = stage
         super().__init__(stage)
+
+
+def verify_id(token: str, keys: list[dict], client_id: str) -> dict:
+    header = jwt.get_unverified_header(token)
+    kid = header.get("kid")
+    if header.get("alg") != "RS256":
+        raise LoginFailure("unexpected_algorithm")
+    if not isinstance(kid, str) or not kid:
+        raise LoginFailure("invalid_kid")
+    matched = [k for k in keys if k.get("kid") == kid and k.get("kty") == "RSA"
+            and k.get("alg", "RS256") == "RS256" and k.get("use", "sig") == "sig"]
+    if len(matched) != 1:
+        raise LoginFailure("signing_key")
+    public = jwt.PyJWK.from_dict(matched[0], algorithm="RS256").key
+    if public.key_size < 2048:
+        raise LoginFailure("key_size")
+    claims = jwt.decode(token, public, algorithms=["RS256"], issuer=ISSUER, audience=client_id,
+                        options={"strict_aud": True, "require": ["iss", "aud", "sub", "exp", "iat", "id"]})
+    # Telegram's opaque OIDC subject is not the numeric Bot API recipient.
+    if not isinstance(claims["sub"], str) or not claims["sub"]:
+        raise LoginFailure("subject")
+    party = claims.get("azp", client_id)
+    if type(party) not in (str, int) or str(party) != client_id:
+        raise LoginFailure("authorized_party")
+    # Normalize only the verified Telegram Bot API ID. Never derive it from sub.
+    value = claims["id"]
+    if isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,15}", value):
+        value = int(value)
+    if type(value) is not int or not 0 < value < 2**52:
+        raise LoginFailure("telegram_user_id")
+    claims["id"] = value
+    return claims
 
 
 class TelegramLogin:
@@ -89,6 +102,8 @@ class TelegramLogin:
                 self.refresh_at = time.monotonic() + 300
         try:
             claims = verify_id(token, self.keys, self.client_id)
+        except LoginFailure:
+            raise
         except (jwt.PyJWTError, ValueError, TypeError, KeyError) as exc:
             raise LoginFailure("signature_or_claims_" + type(exc).__name__) from None
         # When the issuer narrows the requested scope, respect the returned permissions.

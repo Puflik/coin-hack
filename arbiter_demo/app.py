@@ -295,7 +295,8 @@ async def health(_request: web.Request) -> web.Response:
     return web.json_response({"status": "ok"})
 
 
-def create_app(arbiter: Arbiter, *, api_token: str, admin_token: str, pshik_token: str = "") -> web.Application:
+def create_app(arbiter: Arbiter, *, api_token: str, admin_token: str,
+               pshik_token: str = "", chat_token: str = "") -> web.Application:
     demo = DemoServer(arbiter, api_token, admin_token)
     app = web.Application(client_max_size=32_000, middlewares=[model_errors])
     app.on_cleanup.append(demo.stop_reviews)
@@ -350,8 +351,14 @@ def create_app(arbiter: Arbiter, *, api_token: str, admin_token: str, pshik_toke
             predictor = arbiter if isinstance(arbiter, ModelArbiter) else None
             return web.json_response(await handler(predictor, payload))
 
+        app.add_routes([
+            web.post("/internal/pshik/{role:triage|issuer|auditor}", agent_task),
+            web.post("/internal/pshik/metrics", pshik_metrics),
+            web.post("/internal/pshik/review", pshik_review),
+        ])
+    if chat_token or pshik_token:
         async def pshik_chat(request: web.Request) -> web.Response:
-            if not authorized(request, pshik_token):
+            if not authorized(request, chat_token or pshik_token):
                 return error(401, "unauthorized")
             try:
                 payload = PshikChatRequest.model_validate_json(await request.read())
@@ -360,10 +367,5 @@ def create_app(arbiter: Arbiter, *, api_token: str, admin_token: str, pshik_toke
             reply = await arbiter.chat(payload.question, payload.context, payload.balance, payload.transactions, demo=False)
             return web.json_response(reply.model_dump(mode="json")) if reply else error(503, "arbiter_unavailable")
 
-        app.add_routes([
-            web.post("/internal/pshik/{role:triage|issuer|auditor}", agent_task),
-            web.post("/internal/pshik/metrics", pshik_metrics),
-            web.post("/internal/pshik/review", pshik_review),
-            web.post("/internal/pshik/chat", pshik_chat),
-        ])
+        app.router.add_post("/internal/pshik/chat", pshik_chat)
     return app

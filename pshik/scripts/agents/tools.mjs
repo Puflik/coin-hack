@@ -12,7 +12,7 @@ export function authorize(req,role,env) {
     login:env.PSH_TELEGRAM_LINK_TOKEN,api:env.HACK_COIN_API_TOKEN,review:env.PSH_ARBITER_TOKEN};
   const key=tokens[role];
   const supplied=/^Bearer ([^\s]+)$/i.exec(req.headers.authorization || '')?.[1];
-  if (!key || key.length<32 || !supplied || Object.values(tokens).filter(t=>t===key).length!==1 ||
+  if (!key || key.length<32 || key===env.PSH_CHAT_TOKEN || !supplied || Object.values(tokens).filter(t=>t===key).length!==1 ||
       !timingSafeEqual(hash(key),hash(supplied))) reject('unauthorized',401);
 }
 

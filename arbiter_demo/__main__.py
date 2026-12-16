@@ -52,6 +52,7 @@ class Settings:
     fallback_url: URL | None = None
     fallback_model: str = ""
     fallback_key: str = ""
+    chat_token: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -62,9 +63,12 @@ class Settings:
         pshik_token = os.environ.get("PSH_ARBITER_TOKEN", "").strip()
         if pshik_token and (len(pshik_token) < 32 or pshik_token in {api_token, admin_token}):
             raise StartupError("PSH_ARBITER_TOKEN должен содержать не менее 32 символов и отличаться от других токенов.")
+        chat_token = os.environ.get("PSH_CHAT_TOKEN", "").strip()
+        if chat_token and (len(chat_token) < 32 or chat_token in {api_token, admin_token, pshik_token}):
+            raise StartupError("Для PSH_CHAT_TOKEN нужен отдельный ключ длиной не менее 32 символов.")
         mode = os.environ.get("HACK_COIN_ARBITER", "stub")
         if mode == "stub":
-            return cls(api_token, admin_token, mode, pshik_token=pshik_token)
+            return cls(api_token, admin_token, mode, pshik_token=pshik_token, chat_token=chat_token)
         local_url = None
         if mode == "gigachat":
             credentials = required_env("GIGACHAT_CREDENTIALS")
@@ -102,7 +106,7 @@ class Settings:
             local_url=local_url, fallback_url=fallback,
             fallback_model=os.getenv("LOCAL_LLM_FALLBACK_MODEL") or model,
             fallback_key=os.getenv("LOCAL_LLM_FALLBACK_API_KEY", "").strip(),
-            pshik_token=pshik_token,
+            pshik_token=pshik_token, chat_token=chat_token,
         )
 
 
@@ -122,7 +126,8 @@ def gigachat_tls() -> ssl.SSLContext:
 
 
 async def configured_app(settings: Settings) -> web.Application:
-    options = dict(api_token=settings.api_token, admin_token=settings.admin_token, pshik_token=settings.pshik_token)
+    options = dict(api_token=settings.api_token, admin_token=settings.admin_token, pshik_token=settings.pshik_token,
+                   chat_token=settings.chat_token)
     if settings.mode == "stub":
         return create_app(StubArbiter(), **options)
 

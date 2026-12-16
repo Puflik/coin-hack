@@ -37,7 +37,7 @@ export function integration({ repo, net, seed, ledger, data:management, env = pr
     const reviewer = env.PSH_ARBITER_TOKEN;
     const secret = arbiter ? reviewer : bot;
     const supplied = /^Bearer ([^\s]+)$/i.exec(req.headers.authorization || '')?.[1];
-    if (!secret || secret.length < 32 || bot === reviewer || !supplied ||
+    if (!secret || secret.length < 32 || bot === reviewer || secret === env.PSH_CHAT_TOKEN || !supplied ||
         !timingSafeEqual(Buffer.from(hash(secret)), Buffer.from(hash(supplied)))) fail(401, 'unauthorized');
   }
 
@@ -170,9 +170,14 @@ export function integration({ repo, net, seed, ledger, data:management, env = pr
   }
 
   async function askArbiter(path, body) {
-    const token = env.PSH_ARBITER_TOKEN;
-    if (!env.PSH_ARBITER_URL || !token || token.length < 32 || token === env.HACK_COIN_API_TOKEN) fail(503, 'arbiter_unavailable');
-    const response = await fetch(new URL(path, env.PSH_ARBITER_URL), {
+    // A standalone conversation service must never enable the review queue.
+    const chat = path === '/internal/pshik/chat' && !!env.PSH_CHAT_URL;
+    const url = chat ? env.PSH_CHAT_URL : env.PSH_ARBITER_URL;
+    const token = chat ? env.PSH_CHAT_TOKEN : env.PSH_ARBITER_TOKEN;
+    if (!url || !token || token.length < 32 || token === env.HACK_COIN_API_TOKEN || (!chat && token === env.PSH_CHAT_TOKEN) ||
+        (chat && [env.PSH_ARBITER_TOKEN,env.PSH_ARBITER_MCP_TOKEN,env.PSH_ISSUER_TOKEN,
+          env.PSH_AUDITOR_TOKEN,env.PSH_TELEGRAM_LINK_TOKEN].includes(token))) fail(503, 'arbiter_unavailable');
+    const response = await fetch(new URL(path, url), {
       method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
       body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(32000),
     }).catch(() => fail(503, 'arbiter_unavailable'));

@@ -1,5 +1,5 @@
 # Optional role tools for an isolated Fastify stand. Use together with compose.yaml.
-# Do not race the legacy review worker. The old demo chat also shares this setting.
+# Do not race the legacy review worker. Chat has its own optional credential.
 x-worker: &worker
   profiles: [agent-workers]
   build: .
@@ -10,9 +10,14 @@ x-worker: &worker
       condition: service_healthy
 
 services:
+  arbiter:
+    environment:
+      PSH_CHAT_TOKEN: ${PSH_CHAT_TOKEN:-}
   pshik:
     environment:
       PSH_ARBITER_URL: ""
+      PSH_CHAT_URL: "${PSH_CHAT_TOKEN:+http://arbiter:8080}"
+      PSH_CHAT_TOKEN: ${PSH_CHAT_TOKEN:-}
       PSH_REVIEW_MODE: roles
       PSH_ARBITER_MCP_TOKEN: ${PSH_ARBITER_MCP_TOKEN:-}
       PSH_ISSUER_TOKEN: ${PSH_ISSUER_TOKEN:-}
