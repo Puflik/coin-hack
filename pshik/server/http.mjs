@@ -201,6 +201,11 @@ export async function buildHttp({ ledger, repo, data, payments, events, net, cor
   addRest('GET', 'reports', { querystring: Type.Object({ ...TelegramQuery.properties,
     page: Type.Optional(Text), report_id: Type.Optional(Text), reply_code: Type.Optional(Text) }) });
   addRest('GET', 'reports/programs', { querystring: TelegramQuery });
+  addRest('POST', 'reports/choice', {
+    summary: 'Уточнить предмет обращения в Telegram или проверить имеющуюся квитанцию',
+    body: Type.Object({ ...PrivateChat, token: Type.String({pattern:'^[a-f0-9]{24}[A-Za-z0-9_-]{24}$'}) },
+      {additionalProperties:false}),
+  });
   addRest('POST', 'reports/reply', { body: Type.Object({ ...PrivateChat, id: Text, revision: Text, text: Text }) });
   for (const suffix of ['reviews', 'reviews/answered', 'reviews/checks'])
     addRest('GET', suffix, { querystring: Type.Object({ telegram_user_id: Text, page: Type.Optional(Text) }) });

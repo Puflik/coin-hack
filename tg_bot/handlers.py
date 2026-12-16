@@ -200,6 +200,7 @@ def create_router(*, has_demo_cases: bool = False, is_pshik: bool = False) -> Ro
         router.callback_query.register(review_button, F.data.startswith("review:"))
         router.message.register(link_wallet, Command("link"))
         router.message.register(notifications, Command("notify_on", "notify_off"))
+        router.callback_query.register(receipt_button, F.data.startswith("receipt:"))
         router.callback_query.register(venue_button, F.data.startswith("venue:"))
         router.callback_query.register(reward_button, F.data.startswith("reward:"))
         router.message.register(reply_to_case, menu_states, Command("reply"))
@@ -568,7 +569,44 @@ async def show_reports(message: Message, event_from_user: User, backend: Backend
     await message.answer(page)
     if backend.is_pshik:
         await offer_venues(message, reports.items)
+        await offer_receipts(message, reports.items)
     logger.info("Статусы обращений отправлены.")
+
+
+async def offer_receipts(message: Message, reports: list[ReportSummary]) -> None:
+    for report in reports:
+        buttons = report.receipt_choices
+        if not buttons or report.status != "in_review":
+            continue
+        options = [("Проверить поступление", buttons.receipt), ("Оспорить сумму или роль", buttons.amount),
+                   ("Оспорить часы", buttons.duration)]
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=label, callback_data="receipt:" + token)] for label, token in options
+        ])
+        await message.answer(f"Обращение № {report.report_id}. Что проверить? Если квитанция найдётся, "
+                             "проверка поступления закроет обращение. Для спора о расчёте выберите сумму или часы.",
+                             reply_markup=keyboard)
+
+
+async def receipt_button(query: CallbackQuery, backend: Backend) -> None:
+    message = query.message
+    match = re.fullmatch(r"receipt:([a-f0-9]{24}[A-Za-z0-9_-]{24})", query.data or "")
+    if (not match or not isinstance(message, Message) or message.chat.type != ChatType.PRIVATE
+            or message.chat.id != query.from_user.id):
+        await query.answer("Откройте своё обращение в личном чате.")
+        return
+    await query.answer()
+    try:
+        result = await backend.choose_receipt(telegram_user_id=query.from_user.id, token=match[1])
+    except BackendError:
+        await message.answer("Не удалось подтвердить выбор. Откройте «Мои обращения» и проверьте статус.")
+        return
+    detail = report_outcome(result)
+    if result.choice_program is not None and result.status == "already_paid":
+        detail = f"Мероприятие № {result.choice_program}\n{detail}"
+    if result.selected_subject == "receipt" and result.status == "in_review":
+        detail = "Поступление пока не подтверждено. Обращение остаётся открытым."
+    await message.answer(f"Обращение № {result.report_id}\n{detail or 'Обращение остаётся открытым.'}")
 
 
 def venue_case(report: ReportSummary | None) -> bool:
@@ -1025,4 +1063,5 @@ async def send_report(
     await message.answer(text, reply_markup=MENU)
     if accepted:
         await offer_venues(message, [accepted])
+        await offer_receipts(message, [accepted])
     logger.info("Заглушка ответила на обращение." if backend.is_demo else "Сервер подтвердил приём обращения.")

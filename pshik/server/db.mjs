@@ -219,6 +219,8 @@ export function repository(db) {
     await rows(sql`DELETE FROM sessions WHERE expires_at <= now()`);
     await rows(sql`DELETE FROM wallet_challenges WHERE expires_at <= now()`);
   };
+  const lockTelegramBinding = (uid, wallet) => one(sql`SELECT binding_id FROM telegram_links
+    WHERE telegram_user_id = ${uid} AND wallet_address = ${addressKey(wallet)} FOR UPDATE`);
   const telegramStatus = (wallet) => one(sql`SELECT binding_id, telegram_user_id::text AS uid
     FROM telegram_links WHERE wallet_address = ${addressKey(wallet)}`);
   async function unlinkTelegram(wallet, binding) {
@@ -291,7 +293,7 @@ export function repository(db) {
     },
     listReports, listCases, setChallenge, takeChallenge,
   };
-  return { telegramStatus, unlinkTelegram, enabledAlerts, alertBinding, saveAlerts, eventReviewers, reviewPrograms, assignReviewer, recordResolution,
+  return { lockTelegramBinding, telegramStatus, unlinkTelegram, enabledAlerts, alertBinding, saveAlerts, eventReviewers, reviewPrograms, assignReviewer, recordResolution,
     store, transaction, getProfile, saveProfile, getAccount, accountForWallet, saveAccount, isAdmin, grantOperator,
     revokeOperator, sessionOwner, addSession, deleteSession, purgeExpiredLogin, linkedWallet, telegramLink, getCase, lockCase,
     listCases, saveCase, getReport, listReports, listProgramReports, attendanceCases, saveReport, saveRevision, saveRecommendation, enqueueReview, claimReview,

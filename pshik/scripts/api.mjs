@@ -91,6 +91,7 @@ export function createApi({ repo, net, core, ledger, data, env = process.env }) 
       return Math.min(max, value);
     };
 
+    if (post && route === 'reports/choice') return ok(await threads.choose(id,owner,body.token));
     if (post && route === 'reports/reply') return ok(await threads.clarify(id,owner,body));
     if (post && route === 'reviews/reply') return ok(await threads.answer(id,owner,body));
     if (req.method === 'GET') {

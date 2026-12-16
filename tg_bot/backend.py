@@ -212,6 +212,16 @@ class MatchedReward(BaseModel):
     tx: str = Field(pattern=r"^0x[a-fA-F0-9]{64}$")
 
 
+ChoiceToken = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{24}[A-Za-z0-9_-]{24}$")]
+
+
+class ReceiptChoices(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    receipt: ChoiceToken
+    amount: ChoiceToken
+    duration: ChoiceToken
+
+
 class ReportSummary(BaseModel):
     model_config = ConfigDict(strict=True)
 
@@ -223,6 +233,9 @@ class ReportSummary(BaseModel):
     check_pending: bool = False
     minimum_time: MinimumTime | None = None
     clarification_received: bool = False
+    choice_program: int | None = Field(default=None, ge=0)
+    receipt_choices: ReceiptChoices | None = None
+    selected_subject: Literal["receipt", "amount", "duration"] | None = None
     venue_program: int | None = Field(default=None, ge=0, le=2**53-1)
     registration_change: RegistrationChange | None = None
     time_breakdown: TimeBreakdown | None = None
@@ -333,6 +346,8 @@ class Backend(Protocol):
 
     async def get_history(self, *, telegram_user_id: int) -> History | None: ...
 
+    async def choose_receipt(self, *, telegram_user_id: int, token: str) -> ReportSummary: ...
+
     async def reply_to_case(self, *, telegram_user_id: int, report_id: str, revision: str, text: str) -> ReportSummary: ...
 
     async def get_report_programs(self, *, telegram_user_id: int) -> ReportPrograms: ...
@@ -376,6 +391,9 @@ class StubBackend:
                 )
             ]
         )
+
+    async def choose_receipt(self, *, telegram_user_id: int, token: str) -> ReportSummary:
+        raise ReportRejected
 
     async def reply_to_case(self, *, telegram_user_id: int, report_id: str, revision: str, text: str) -> ReportSummary:
         raise ReportRejected
@@ -492,6 +510,14 @@ class HttpBackend:
             "GET", "wallet/history", History,
             params={"telegram_user_id": telegram_user_id, "limit": HISTORY_LIMIT},
         )
+
+    async def choose_receipt(self, *, telegram_user_id: int, token: str) -> ReportSummary:
+        result = await self._request("POST", "reports/choice", ReportSummary,
+                                     body={"telegram_user_id": telegram_user_id, "chat_id": telegram_user_id,
+                                           "token": token})
+        if result is None:
+            raise BackendError
+        return result
 
     async def reply_to_case(self, *, telegram_user_id: int, report_id: str, revision: str, text: str) -> ReportSummary:
         result = await self._request(

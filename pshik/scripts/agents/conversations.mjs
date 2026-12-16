@@ -1,7 +1,8 @@
 import { summary } from '../integration.mjs';
+import { receiptChoices } from './choice-receipt.mjs';
 import { digest } from './analysis.mjs';
 import { open, subject, revisionKey, readThread, pendingBasis } from './investigations.mjs';
-import { disputeQuestion, isReceiptClaim, multipleVenues, isUnclearReceiptQuery, subjectOf } from './intent.mjs';
+import { disputeQuestion, isReceiptClaim, multipleVenues, isUnclearReceiptQuery, requiresReview, subjectOf } from './intent.mjs';
 import { documentRequest } from './evidence.mjs';
 import { reviewTogether } from './review-team.mjs';
 import { reject } from './tool-protocol.mjs';
@@ -26,6 +27,7 @@ const questions = {
 };
 function reason(c,thread) {
   if (multipleVenues(c.text)) return;
+  if (['amount','duration'].includes(thread?.selected)) return thread.selected;
   return disputeQuestion(c.text,thread?.text) || (subjectOf(c.text)==='clarify'?'clarify':undefined);
 }
 function details(facts,topic) {
@@ -50,6 +52,7 @@ function discrepancy(facts) {
 }
 
 export function conversations({repo,net,ledger,reviewers,data},reader) {
+  const choices=receiptChoices({repo,net,ledger,data});
   const assigned=(c,programs,owner)=>open(c) && c.address!==owner && programs.has(c.program);
   async function linked(db,uid,owner) {
     if (!owner || await db.linkedWallet(uid)!==owner) reject('wallet_not_found',404);
@@ -65,7 +68,7 @@ export function conversations({repo,net,ledger,reviewers,data},reader) {
     if (!programs.size) reject('review_forbidden',403);
     return programs;
   }
-  async function describe(c) {
+  async function describe(c,uid) {
     const result=summary(c);
     if (['already_paid','approved'].includes(c.status) && /^0x[0-9a-f]{64}$/i.test(c.tx)) result.tx=c.tx;
     // recordRecommendation closes a non-receipt claim without creating a new
@@ -90,7 +93,10 @@ export function conversations({repo,net,ledger,reviewers,data},reader) {
     }
     if (facts.payments?.revision_mismatch) result.payment_revision_mismatch=true;
     if (pending(facts)) result.check_pending=true;
-    const topic=reason(c,thread);
+    const offer=thread ? undefined : await choices.offer(input,uid);
+    if (offer?.buttons) result.receipt_choices=offer.buttons;
+    if (offer?.selected) result.selected_subject=offer.selected;
+    const topic=reason(c,thread ?? offer);
     if (facts.payments?.confirmed && !facts.flags.length) {
       if (isReceiptClaim(c.text) || (topic==='clarify' && isUnclearReceiptQuery(c.text) && thread &&
           isReceiptClaim(thread.text))) result.matched_reward={amount:input.r.amount,tx:input.r.tx};
@@ -103,7 +109,7 @@ export function conversations({repo,net,ledger,reviewers,data},reader) {
         result.team_answered=!!thread.answer;
         result.team_advice=thread.recommendation || (topic==='duration'?'ask_duration':'ask_rate');
       }
-    } else if (topic && (topic==='clarify' || facts.payments?.confirmed) && !result.discrepancy) {
+    } else if (topic && (topic==='clarify' || offer?.selected || facts.payments?.confirmed) && !result.discrepancy) {
       result.question=questions[topic];
       result.revision=input.revision;
     }
@@ -132,7 +138,7 @@ export function conversations({repo,net,ledger,reviewers,data},reader) {
       more=list.length>start+limit;
       list=list.slice(start,start+limit);
     }
-    const items=await Promise.all(list.map(describe));
+    const items=await Promise.all(list.map(c=>describe(c,uid)));
     await linked(repo,uid,owner);
     return {items:code?items.filter(i=>i.revision?.startsWith(code)):items,...(more && {more})};
   }
@@ -141,7 +147,7 @@ export function conversations({repo,net,ledger,reviewers,data},reader) {
         !text.trim() || text.length>800) reject('invalid_report',422);
     const c=await repo.getCase(id);
     if (!open(c) || c.address!==owner) reject('report_not_found',404);
-    const current=await describe(c);
+    const current=await describe(c,uid);
     if (!current.question || current.revision!==revision) reject('stale_question',409);
     await repo.transaction(async db=>{
       await db.lockCase(id);
@@ -149,15 +155,15 @@ export function conversations({repo,net,ledger,reviewers,data},reader) {
       const input=await subject(db,await db.getCase(id));
       if (input.revision!==revision || input.c.address!==owner || await readThread(db,input))
         reject('stale_question',409);
-      await db.setSetting(revisionKey(id),{revision,text:text.trim(),received:Date.now(),
+      await db.setSetting(revisionKey(id),{revision,selected:current.selected_subject,text:text.trim(),received:Date.now(),
         pendingBasis:input.r?.status==='pending' ? pendingBasis(input) : undefined});
     });
-    const result=await describe(await repo.getCase(id));
+    const result=await describe(await repo.getCase(id),uid);
     await linked(repo,uid,owner);
     return result;
   }
   async function entry(c) {
-    if (!['amount','duration'].includes(reason(c)) && !isUnclearReceiptQuery(c.text)) return;
+    if (!['amount','duration'].includes(reason(c)) && !isUnclearReceiptQuery(c.text) && !requiresReview(c.text)) return;
     const input=await subject(repo,c);
     const thread=await readThread(repo,input);
     const topic=reason(c,thread);
@@ -247,5 +253,12 @@ export function conversations({repo,net,ledger,reviewers,data},reader) {
       return {recommendation};
     });
   }
-  return {reports,clarify,inbox,answer,linked};
+  async function choose(uid,owner,token) {
+    const id=await choices.choose(uid,owner,token);
+    const c=await repo.getCase(id);
+    const result=await describe(c,uid);
+    await linked(repo,uid,owner);
+    return {...result,choice_program:c.program};
+  }
+  return {reports,clarify,inbox,answer,linked,choose};
 }
