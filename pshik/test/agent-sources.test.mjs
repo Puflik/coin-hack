@@ -124,3 +124,17 @@ test('transaction language and conflicting facts are not event names or neutral 
     assert.equal(isReceiptClaim(text),true,text);
   assert.equal(isUnclearReceiptQuery('Подскажите, пожалуйста!'),true);
 });
+
+test('checks reject a replacement binding even for the same Telegram ID and wallet',async()=>{
+  const {conversations}=await import('../scripts/agents/conversations.mjs');
+  let binding='original';
+  const repo={
+    telegramStatus:async()=>({binding_id:binding}),
+    linkedWallet:async()=> 'reviewer',reviewPrograms:async()=>new Set([1]),isAdmin:async()=>false,
+    listCases:async()=>[{id:'report',program:1,address:'participant',status:'in_review',source:'telegram',topic:'reward'}],
+    getProfile:async()=>undefined,
+  };
+  const threads=conversations({repo,net:{getProgram:async()=>({title:'Program'})}},
+    {facts:async()=>{binding='replacement';return {flags:['source_unavailable']};}});
+  await assert.rejects(threads.inbox(101,'reviewer',0,'reviews/checks'),{status:403});
+});

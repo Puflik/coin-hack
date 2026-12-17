@@ -15,7 +15,7 @@ import { startChain, MNEMONIC, CHAIN_ID } from './helpers.mjs';
 const database=process.env.PSH_TEST_DATABASE_URL;
 const random=()=>randomBytes(32).toString('hex');
 test('Fastify + PostgreSQL: verified receipts, reviewer isolation, MCP roles and restart',
-  {timeout:120000,skip:!database && 'Set PSH_TEST_DATABASE_URL for a disposable database'},async t=>{
+  {timeout:process.env.PSH_TEST_CHECKS_LOAD==='1'?300000:120000,skip:!database && 'Set PSH_TEST_DATABASE_URL for a disposable database'},async t=>{
   const {connectDb}=await import('../server/db.mjs');
   const {buildHttp}=await import('../server/http.mjs');
   const schema='pshik_agents_'+random().slice(0,16);
@@ -44,6 +44,11 @@ test('Fastify + PostgreSQL: verified receipts, reviewer isolation, MCP roles and
   await repo.grantOperator(reviewer.address);
   const env={HACK_COIN_API_TOKEN:random(),PSH_ARBITER_TOKEN:random(),PSH_ARBITER_MCP_TOKEN:random(),
     PSH_ISSUER_TOKEN:random(),PSH_AUDITOR_TOKEN:random(),PSH_REVIEWERS:'{"0":[202],"1":[101,202]}'};
+  if (process.env.PSH_TEST_LOCAL_CHAT==='1') {
+    assert.ok(process.env.PSH_TEST_CHAT_TOKEN?.length>=32);
+    env.PSH_CHAT_URL='http://127.0.0.1:4191';
+    env.PSH_CHAT_TOKEN=process.env.PSH_TEST_CHAT_TOKEN;
+  }
   Object.assign(process.env,env);
   delete process.env.PSH_TELEGRAM_LINK_TOKEN;
   const ledger=agentLedger(net,provider);
@@ -224,6 +229,10 @@ test('Fastify + PostgreSQL: verified receipts, reviewer isolation, MCP roles and
         PSH_TEST_CONFIRM:login,PSH_TEST_SESSION:session,...extra}});
     assert.equal((await once(child,'close'))[0],0);
   }
+  if (env.PSH_CHAT_URL) {
+    await checkBot({PSH_TEST_CHAT_BALANCE:String(before.me.balance)});
+    assert.equal((await net.snapshot(student.address)).block,before.block);
+  }
   await checkBot();
   const rate=await rest('reports',{...claim,text:'Ставка ниже, чем обещали волонтёру'},201);
   const [changed]=(await reports(101,'&report_id='+rate.report_id)).items;
@@ -335,6 +344,13 @@ test('Fastify + PostgreSQL: verified receipts, reviewer isolation, MCP roles and
   assert.deepEqual(sparse.items,[]);
   assert.equal((await rest('reviews/checks?telegram_user_id=101&page=1')).items[0].report_id,secondId);
   await checkBot({PSH_TEST_MISMATCH:'1'});
+  if (process.env.PSH_TEST_CHECKS_LOAD==='1') {
+    assert.ok(process.env.PSH_TEST_PYTHON,'Set PSH_TEST_PYTHON to run the aiogram load test');
+    const beforeLoad=await ledger.rewardSnapshot();
+    await checkBot({PSH_CHECKS_BURST:'1'});
+    assert.deepEqual((await ledger.rewardSnapshot()).payments,beforeLoad.payments);
+    assert.equal((await repo.getCase(secondId)).status,'in_review');
+  }
   if (process.env.PSH_TEST_PYTHON) {
     // A full evidence export and the management suite can share one CPU in CI.
     // Keep this CLI check serial. The regular queue above still uses three workers.

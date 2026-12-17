@@ -58,6 +58,20 @@ class Reviews(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await visible_page(load, 1), (5, empty))
         self.assertEqual(load.await_count, 5)
 
+    async def test_checks_retry_one_empty_incomplete_page_without_skipping_lost_data(self):
+        partial = ReviewInbox(items=[], more=True, incomplete=True)
+        blank = ReviewInbox(items=[], more=True)
+        final = ReviewInbox(items=[sample()], more=False)
+        load = AsyncMock(side_effect=[partial, blank, final])
+        self.assertEqual(await visible_page(load, 1, retry_incomplete=True), (2, final))
+        self.assertEqual([x.kwargs["page"] for x in load.await_args_list], [0, 0, 1])
+        load = AsyncMock(side_effect=[partial, blank, partial, final])
+        self.assertEqual(await visible_page(load, 1, retry_incomplete=True), (2, partial))
+        self.assertEqual(load.await_count, 3)
+        load = AsyncMock(side_effect=[partial, ReviewUnavailable()])
+        with self.assertRaises(ReviewUnavailable):
+            await visible_page(load, 1, retry_incomplete=True)
+
     async def test_partial_review_page_does_not_repeat_notifications_after_recovery(self):
         bot, backend = AsyncMock(), AsyncMock()
         watcher = RewardWatcher(bot, backend)

@@ -149,12 +149,17 @@ def document_question(card: DocumentCard) -> str:
     return ""
 
 
-async def visible_page(load, page: int):
+async def visible_page(load, page: int, *, retry_incomplete: bool = False):
     # Fastify checks at most three cases per page. Bound the total work when
     # several pages contain only cases that need no organizer action.
     for offset in range(5):
         number = page + offset
         batch = await load(page=number - 1)
+        # A slow chain read on an empty page can hide an older receipt.
+        # Spend at most one retry per command, with fresh server authorization.
+        if retry_incomplete and batch.incomplete and not batch.items:
+            retry_incomplete = False
+            batch = await load(page=number - 1)
         if batch.items or batch.incomplete or not batch.more or number >= 9999:
             break
     return number, batch
@@ -170,7 +175,7 @@ async def checks(message: Message, backend, command: CommandObject):
         return
     try:
         page, batch = await visible_page(lambda page: backend.get_checks(telegram_user_id=uid, page=page),
-                                         int(page))
+                                         int(page), retry_incomplete=True)
     except ReviewUnavailable:
         await message.answer("Очередь недоступна. Проверьте привязку и права на мероприятие.")
         return

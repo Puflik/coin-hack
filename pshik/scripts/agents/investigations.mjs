@@ -46,6 +46,20 @@ export async function subject(repo,c) {
 export function investigations({repo,net,ledger,data,timeoutMs=3000}) {
   const queue=dispatcher({concurrency:3,capacity:48});
   const pending=new Map(), latest=new Map();
+  // Several cases on one page often refer to the same wallet. Share only the
+  // in-flight network read. Each claim still checks its own signature, block
+  // hash, revision and receipt. Never cache a completed or failed snapshot.
+  const views=new Map();
+  const readNet=net && Object.assign(Object.create(net),{
+    snapshot(address) {
+      if (!views.has(address)) {
+        const view=Promise.resolve().then(()=>net.snapshot(address))
+          .finally(()=>views.delete(address));
+        views.set(address,view);
+      }
+      return views.get(address);
+    },
+  });
   async function clarificationTopic(input) {
     if (!open(input.c) || !isUnclearReceiptQuery(input.c.text)) return;
     const thread='thread' in input ? input.thread : await readThread(repo,input);
@@ -69,7 +83,7 @@ export function investigations({repo,net,ledger,data,timeoutMs=3000}) {
         const otherPaid=r?.status==='pending' ? (await repo.listReports(r.member))
           .filter(row=>row.key!==r.key && row.member===r.member && row.status==='paid')
           .flatMap(row=>row.intervals) : [];
-        const facts=await inspect(c,r,net,ledger,data,otherPaid,topic);
+        const facts=await inspect(c,r,readNet,ledger,data,otherPaid,topic);
         if (expired) return;
         const current=await subject(repo,await repo.getCase(c.id));
         if (expired) return;

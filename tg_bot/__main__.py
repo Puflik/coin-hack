@@ -6,8 +6,8 @@ from dataclasses import dataclass
 
 from aiohttp import ClientSession, ClientTimeout
 from aiogram import Bot
-from aiogram.exceptions import TelegramAPIError, TelegramRetryAfter
-from aiogram.methods import SendMessage
+from aiogram.exceptions import TelegramAPIError, TelegramNetworkError, TelegramRetryAfter
+from aiogram.methods import GetMe, GetWebhookInfo, SendMessage
 from aiogram.utils.token import TokenValidationError
 from yarl import URL
 
@@ -24,6 +24,17 @@ class TelegramSendPacer:
         self._next_send = 0.0
 
     async def __call__(self, make_request, bot, method):
+        # Only retry idempotent startup reads. A transport error during a send
+        # can mean Telegram already accepted the message.
+        if isinstance(method, (GetMe, GetWebhookInfo)):
+            for attempt in range(4):
+                try:
+                    return await asyncio.wait_for(make_request(bot, method), timeout=8)
+                except (TelegramNetworkError, asyncio.TimeoutError):
+                    if attempt == 3:
+                        raise StartupError("Telegram недоступен после четырёх попыток.") from None
+                    logger.warning("Нет ответа Telegram при запуске. Повтор через %d с.", 2**attempt)
+                    await asyncio.sleep(2**attempt)
         if not isinstance(method, SendMessage):
             return await make_request(bot, method)
         for attempt in range(2):

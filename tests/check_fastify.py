@@ -1,5 +1,7 @@
 """Live Fastify HTTP, isolated PostgreSQL and aiogram with a recording transport."""
 import asyncio
+import math
+import time
 import os
 import re
 import sys
@@ -66,7 +68,67 @@ async def run():
             return (await send(text)).text
 
         try:
+            if "PSH_TEST_CHAT_BALANCE" in os.environ:
+                await send("/arbiter")
+                reply = await send("Какой у меня баланс?")
+                assert f"Баланс — {os.environ['PSH_TEST_CHAT_BALANCE']} PSH" in reply.text
+                await send("Помощь")
+                reply = await send("Куда подать спор, если за мероприятие не пришли листики?")
+                assert "подать обращение" in reply.text.lower()
+                start = time.monotonic()
+                answers = await asyncio.gather(*(backend.ask_arbiter(
+                    telegram_user_id=101, chat_id=101, question="Какой у меня баланс?", context=None)
+                    for _ in range(3)))
+                assert all(f"Баланс — {os.environ['PSH_TEST_CHAT_BALANCE']} PSH" in r.answer for r in answers)
+                print(f"local chat: two prompts and three concurrent replies in {time.monotonic()-start:.2f}s for burst",
+                      flush=True)
+                return
+            if os.environ.get("PSH_CHECKS_BURST"):
+                # Separate transports prevent one command from seeing a neighbour's reply.
+                async def check_one(index, uid):
+                    local = CallbackRecorder()
+                    test_bot = Bot(bot.token, session=local)
+                    msg = Message(message_id=index, date=datetime.now(timezone.utc), text="/checks",
+                                  from_user=User(id=uid, is_bot=False, first_name="Тест"),
+                                  chat=Chat(id=uid, type="private"))
+                    started = time.monotonic()
+                    try:
+                        await dispatcher.feed_update(test_bot, Update(update_id=index, message=msg))
+                        assert len(local.sent) == 1
+                        result = local.sent[0]
+                        assert result.chat_id == uid and result.protect_content
+                        assert ("Квитанция подтверждает выплату 15 PSH" in result.text) == (uid == 101)
+                        assert "временно недоступна" not in result.text
+                        return round((time.monotonic() - started) * 1000)
+                    finally:
+                        await local.close()
+
+                for concurrency in (1, 4, 8):
+                    samples = []
+                    for wave in range(3):
+                        replies = await asyncio.gather(*(
+                            check_one(1000 * concurrency + wave * 10 + i, 101 if i % 4 != 3 else 202)
+                            for i in range(concurrency)))
+                        samples.extend(replies)
+                    samples.sort()
+                    print(f"/checks concurrent={concurrency} n={len(samples)} "
+                          f"p50_ms={samples[len(samples)//2]} p95_ms={samples[math.ceil(.95*len(samples))-1]} "
+                          f"max_ms={samples[-1]}", flush=True)
+                return
             if os.environ.get("PSH_TEST_MISMATCH"):
+                # This is a new process. The second wallet was paid while the
+                # watcher was offline. Deliver once and persist the cursor.
+                await watcher.restore()
+                assert 202 in watcher.seen
+                await watcher.check(202)
+                assert len(session.sent) == 1 and session.sent[0].chat_id == 202
+                assert "Начислено +15 PSH" in session.sent[0].text
+                again = RewardWatcher(bot, backend)
+                await again.restore()
+                await again.check(202)
+                assert len(session.sent) == 1
+                assert "отключены" in (await send("/notify_off", 202)).text
+                assert not any(item.uid == 202 for item in await backend.subscriptions())
                 latest = await send("Мои обращения", 202)
                 assert "/reports 2" in latest.text and "15 PSH" not in latest.text
                 summary = await send("/reports 2", 202)
@@ -103,6 +165,13 @@ async def run():
             await watcher.check_result(uid, case_id)
             assert "Организатор подтвердил" in session.sent[-1].text
             assert session.sent[-1].protect_content and not watcher.followed
+            start_index = len(session.sent)
+            await send("/reviewed", 202)
+            reviewed = session.sent[start_index:]
+            assert any("Дополнительный час" in card.text and "Ваш ответ" in card.text
+                       and card.protect_content and card.chat_id == 202 for card in reviewed)
+            assert "включены" in (await send("/notify_on", 202)).text
+            assert any(item.uid == 202 for item in await backend.subscriptions())
 
             # The appeal button must carry the program id, including zero.
             history = await backend.get_history(telegram_user_id=101)

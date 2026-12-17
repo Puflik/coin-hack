@@ -175,7 +175,10 @@ export async function buildHttp({ ledger, repo, data, payments, events, net, cor
     const handle = () => api(req.raw, url, req.body ?? {});
     // Independent, version-checked evidence reads share a bounded dispatcher.
     // Keep recommendation writes and audit snapshots in the original queue.
-    const read = req.method === 'POST' && /^\/api\/v1\/agents\/(arbiter|issuer)\/tools\/(get_|list_|check_)/.test(url.pathname);
+    // /checks revalidates the binding and grants after collecting evidence.
+    // It must not block writes while other readers wait for Ganache.
+    const read = (req.method === 'GET' && url.pathname === '/api/v1/reviews/checks') ||
+      (req.method === 'POST' && /^\/api\/v1\/agents\/(arbiter|issuer)\/tools\/(get_|list_|check_)/.test(url.pathname));
     const [status, value] = await (chat || read ? handle() : enqueue(handle));
     return reply.code(status).send(value);
   }

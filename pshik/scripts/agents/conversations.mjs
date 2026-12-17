@@ -192,6 +192,8 @@ export function conversations({repo,net,ledger,reviewers,data},reader) {
   async function inbox(uid,owner,page,route) {
     if (!Number.isSafeInteger(page) || page<0 || page>10000) reject('invalid_page',422);
     const checks=route==='reviews/checks',answered=route==='reviews/answered';
+    const binding=checks && repo.telegramStatus ? (await repo.telegramStatus(owner))?.binding_id : undefined;
+    if (checks && repo.telegramStatus && !binding) reject('review_forbidden',403);
     const list=[];
     for (const c of await candidates(uid,owner)) {
       if (checks) {
@@ -229,6 +231,7 @@ export function conversations({repo,net,ledger,reviewers,data},reader) {
         recommendation:thread.recommendation,...details(facts,topic)};
     }));
     const allowed = await authorize(repo,uid,owner);
+    if (binding && (await repo.telegramStatus(owner))?.binding_id!==binding) reject('review_forbidden',403);
     if (list.slice(page*3,page*3+3).some(item=>!assigned(item.c ?? item,allowed,owner))) reject('review_forbidden',403);
     return {items:items.filter(Boolean),more:list.length>page*3+3,...(incomplete && {incomplete})};
   }
