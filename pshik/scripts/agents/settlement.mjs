@@ -2,7 +2,7 @@
 // and no direct access to network writes. Approval is still checked by the core.
 import { inspect, inspectReceiptClaim, participantCase } from './analysis.mjs';
 import { isReceiptClaim, isUnclearReceiptQuery } from './intent.mjs';
-import { readThread, subject } from './investigations.mjs';
+import { confirmedMissing, readThread, subject } from './investigations.mjs';
 import attendance from '../../web/js/attendance.js';
 
 export function eligibleReward(r, evidence, facts) {
@@ -32,7 +32,9 @@ export async function reconcileDispute(ports, c) {
   const {r,revision} = input;
   if (!r || (r.status !== 'paid' && r.expected !== 0)) return false;
   const thread = await readThread(repo,input);
-  if (!isReceiptClaim(c.text) && !(isUnclearReceiptQuery(c.text) && thread?.text && isReceiptClaim(thread.text))) return false;
+  const guided=thread?.selected==='missing';
+  if (guided ? !await confirmedMissing(repo,input,thread) :
+      !isReceiptClaim(c.text) && !(isUnclearReceiptQuery(c.text) && thread?.text && isReceiptClaim(thread.text))) return false;
   const signed = await repo.getSetting('claim-signature:'+c.id);
   if ((signed && signed !== r.signature) || (c.evidence && c.evidence.expected !== r.expected)) return false;
   const facts = await inspectReceiptClaim(claim,r,net,ledger,data);
@@ -47,7 +49,9 @@ export async function reconcileDispute(ports, c) {
   return repo.transaction(async tx => {
     await tx.lockCase(c.id);
     const current = await subject(tx,await tx.getCase(c.id));
-    if (current.revision !== revision || (await readThread(tx,current))?.text !== thread?.text) return false;
+    const fresh=await readThread(tx,current);
+    if (current.revision !== revision || fresh?.text !== thread?.text ||
+        (guided && !await confirmedMissing(tx,current,fresh))) return false;
     if (audit) {
       if (await tx.getSetting('claim-signature:'+c.id)!==r.signature) return false;
       await tx.setSetting('receipt-export:'+c.id,{revision,...audit});

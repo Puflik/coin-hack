@@ -41,6 +41,8 @@ class Turn(StatesGroup):
 @asynccontextmanager
 async def sandbox():
     env = {k: os.environ[k] for k in ("PATH", "PSH_TEST_DATABASE_URL")}
+    if os.name == "nt":
+        env["SystemRoot"] = os.environ["SystemRoot"]
     child = await asyncio.create_subprocess_exec(
         "node", "tests/live-disputes.mjs", cwd=ROOT, env=env,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)

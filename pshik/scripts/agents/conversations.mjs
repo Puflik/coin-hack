@@ -1,10 +1,10 @@
 import { venueCard } from './venue-workflow.mjs';
 import { assessmentKey } from './participation-journal.mjs';
 import { summary } from '../integration.mjs';
-import { receiptChoices } from './choice-receipt.mjs';
+import { lockedSelection, receiptChoices } from './choice-receipt.mjs';
 import { digest } from './analysis.mjs';
 import { open, subject, revisionKey, readThread, pendingBasis } from './investigations.mjs';
-import { disputeQuestion, isReceiptClaim, multipleVenues, isUnclearReceiptQuery, requiresReview, subjectOf } from './intent.mjs';
+import { guidedTopics, disputeQuestion, isReceiptClaim, multipleVenues, isUnclearReceiptQuery, requiresReview, subjectOf } from './intent.mjs';
 import { documentRequest } from './evidence.mjs';
 import { reviewTogether } from './review-team.mjs';
 import { reject } from './tool-protocol.mjs';
@@ -29,6 +29,8 @@ const questions = {
 };
 function reason(c,thread) {
   if (multipleVenues(c.text)) return;
+  if (thread?.selected==='role') return 'amount';
+  if (!thread && guidedTopics(c.text).includes('missing') && !isReceiptClaim(c.text)) return 'clarify';
   if (['amount','duration'].includes(thread?.selected)) return thread.selected;
   return disputeQuestion(c.text,thread?.text) || (subjectOf(c.text)==='clarify'?'clarify':undefined);
 }
@@ -100,7 +102,7 @@ export function conversations({repo,net,ledger,reviewers,data},reader) {
     if (pending(facts)) result.check_pending=true;
     const offer=thread ? undefined : await choices.offer(input,uid);
     if (offer?.buttons) result.receipt_choices=offer.buttons;
-    if (offer?.selected) result.selected_subject=offer.selected;
+    if (offer?.selected || thread?.selected) result.selected_subject=offer?.selected || thread.selected;
     const topic=reason(c,thread ?? offer);
     if (facts.payments?.confirmed && !facts.flags.length) {
       if (isReceiptClaim(c.text) || (topic==='clarify' && isUnclearReceiptQuery(c.text) && thread &&
@@ -170,7 +172,12 @@ export function conversations({repo,net,ledger,reviewers,data},reader) {
         reject('stale_question',409);
       const binding=(await db.lockTelegramBinding?.(uid,owner))?.binding_id;
       if (db.disputes && !binding) reject('link_changed',409);
-      await db.setSetting(revisionKey(id),{revision,uid,binding,selected:current.selected_subject,text:text.trim(),received:Date.now(),
+      if (binding && await lockedSelection(db,input,uid,binding)!==current.selected_subject)
+        reject('stale_question',409);
+      const selected=current.selected_subject ||
+        (input.r?.signature && binding && !c.ref && !c.evidence && isReceiptClaim(text) &&
+         guidedTopics(c.text).includes('missing') && !isUnclearReceiptQuery(c.text) ? 'missing' : undefined);
+      await db.setSetting(revisionKey(id),{revision,uid,binding,selected,text:text.trim(),received:Date.now(),
         pendingBasis:input.r?.status==='pending' ? pendingBasis(input) : undefined});
     });
     const result=await describe(await repo.getCase(id),uid);
@@ -178,7 +185,7 @@ export function conversations({repo,net,ledger,reviewers,data},reader) {
     return result;
   }
   async function entry(c) {
-    if (!['amount','duration'].includes(reason(c)) && !isUnclearReceiptQuery(c.text) && !requiresReview(c.text)) return;
+    if (!open(c)) return;
     const input=await subject(repo,c);
     const thread=await readThread(repo,input);
     const topic=reason(c,thread);

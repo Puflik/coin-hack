@@ -580,19 +580,42 @@ async def show_reports(message: Message, event_from_user: User, backend: Backend
     logger.info("Статусы обращений отправлены.")
 
 
-async def offer_receipts(message: Message, reports: list[ReportSummary]) -> None:
+async def reward_hint(backend: Backend, uid: int, text: str) -> str | None:
+    # Only reorder existing buttons. Model output never becomes a callback or a reply.
+    if len(text) > ARBITER_QUESTION_LIMIT:
+        return None
+    try:
+        result = await asyncio.wait_for(backend.ask_arbiter(
+            telegram_user_id=uid, chat_id=uid, question=text, context=None,
+        ), timeout=4)
+    except (BackendError, TimeoutError):
+        return None
+    context = result.context
+    if context and context.topic == "dispute" and context.dispute_topic == "reward":
+        return context.reward_subject
+    return None
+
+
+async def offer_receipts(message: Message, reports: list[ReportSummary], hint: str | None = None) -> None:
     for report in reports:
         buttons = report.receipt_choices
         if not buttons or report.status != "in_review":
             continue
-        options = [("Проверить поступление", buttons.receipt), ("Оспорить сумму или роль", buttons.amount),
-                   ("Оспорить часы", buttons.duration)]
+        labels = {"receipt": "Проверить поступление", "missing": "Не получил выплату",
+                  "amount": "Неверная сумма", "duration": "Не учли часы", "role": "Неверная роль"}
+        actions = [key for key in labels if getattr(buttons, key)]
+        actions.sort(key=lambda key: key != hint)
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=label, callback_data="receipt:" + token)] for label, token in options
+            [InlineKeyboardButton(text=labels[key], callback_data="receipt:" + getattr(buttons, key))]
+            for key in actions
         ])
-        await message.answer(f"Обращение № {report.report_id}. Что проверить? Если квитанция найдётся, "
-                             "проверка поступления закроет обращение. Для спора о расчёте выберите сумму или часы.",
-                             reply_markup=keyboard)
+        note = ""
+        if buttons.missing:
+            note = (" Нажимайте «Не получил выплату», только если вопрос касается одного вашего начисления. "
+                    "Проверим квитанцию. Если её нет, возможна выплата по заранее выданному разрешению.")
+        elif buttons.receipt:
+            note = " Если квитанция найдётся, проверка поступления закроет обращение."
+        await message.answer(f"Обращение № {report.report_id}. Что проверить?{note}", reply_markup=keyboard)
 
 
 async def receipt_button(query: CallbackQuery, backend: Backend) -> None:
@@ -611,6 +634,8 @@ async def receipt_button(query: CallbackQuery, backend: Backend) -> None:
     detail = report_outcome(result)
     if result.choice_program is not None and result.status == "already_paid":
         detail = f"Мероприятие № {result.choice_program}\n{detail}"
+    if result.selected_subject in {"missing", "role"} and result.status == "in_review":
+        detail = "Проверка началась. Результат появится в «Моих обращениях»."
     if result.selected_subject == "receipt" and result.status == "in_review":
         detail = "Поступление пока не подтверждено. Обращение остаётся открытым."
     await message.answer(f"Обращение № {result.report_id}\n{detail or 'Обращение остаётся открытым.'}")
@@ -1107,5 +1132,8 @@ async def send_report(
     await message.answer(text, reply_markup=MENU)
     if accepted:
         await offer_venues(message, [accepted])
-        await offer_receipts(message, [accepted])
+        hint = None
+        if accepted.receipt_choices and not accepted.receipt_choices.receipt:
+            hint = await reward_hint(backend, user.id, description)
+        await offer_receipts(message, [accepted], hint)
     logger.info("Заглушка ответила на обращение." if backend.is_demo else "Сервер подтвердил приём обращения.")

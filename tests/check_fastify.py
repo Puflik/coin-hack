@@ -65,7 +65,9 @@ async def run():
             await send("Подать обращение")
             choices = await send("Начисление за событие")
             await send(choices.reply_markup.keyboard[0][0].text)
-            return (await send(text)).text
+            start = len(session.sent)
+            await send(text)
+            return "\n".join(item.text for item in session.sent[start:])
 
         try:
             if "PSH_TEST_CHAT_BALANCE" in os.environ:
@@ -129,14 +131,21 @@ async def run():
                 assert len(session.sent) == 1
                 assert "отключены" in (await send("/notify_off", 202)).text
                 assert not any(item.uid == 202 for item in await backend.subscriptions())
-                latest = await send("Мои обращения", 202)
-                assert "/reports 2" in latest.text and "15 PSH" not in latest.text
-                summary = await send("/reports 2", 202)
-                assert "страница 2" in summary.text
-                assert "15 PSH" not in (await send("/reports 2", 101)).text
+                async def messages(command, uid):
+                    start = len(session.sent)
+                    await send(command, uid)
+                    batch = session.sent[start:]
+                    assert batch and all(item.chat_id == uid for item in batch)
+                    return "\n".join(item.text for item in batch)
+
+                latest = await messages("Мои обращения", 202)
+                assert "/reports 2" in latest and "15 PSH" not in latest
+                summary = await messages("/reports 2", 202)
+                assert "страница 2" in summary
+                assert "15 PSH" not in await messages("/reports 2", 101)
                 assert "Укажите номер" in (await send("/reports -1", 202)).text
-                assert "подтверждено начисление 15 PSH" in summary.text
-                assert "выплата пока не отражена" in summary.text
+                assert "подтверждено начисление 15 PSH" in summary
+                assert "выплата пока не отражена" in summary
                 checks = await send("/checks")
                 assert "Квитанция подтверждает выплату 15 PSH" in checks.text and checks.protect_content
                 assert "Квитанция подтверждает выплату" not in (await send("/checks", 202)).text
@@ -145,6 +154,13 @@ async def run():
             assert "подтверждено начисление 6 PSH" in receipt and "остаётся открытым" in receipt
             question = await file("У меня учли только один час")
             assert "Вне расписания · 30 мин" in question and "Совпадение отметок · 30 мин" in question
+            options = [row[0] for row in session.sent[-1].reply_markup.inline_keyboard]
+            assert not any(b.text == "Не получил выплату" for b in options)
+            hours = next(b.callback_data for b in options if b.text == "Не учли часы")
+            await press(hours)
+            assert "ГГГГ-ММ-ДД" in session.sent[-1].text
+            await press(hours)
+            assert "проверьте статус" in session.sent[-1].text
             code = re.search(r"/reply ([0-9a-f]{8})", question)[1]
             response = await send(f"/reply {code} Дополнительный час с девяти до десяти")
             assert "Уточнение принято" in response.text

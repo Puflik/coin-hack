@@ -2,7 +2,7 @@ import { getAddress } from 'ethers';
 import { digest } from './analysis.mjs';
 import { subject, readThread } from './investigations.mjs';
 import { assessParticipation, participationSources } from './participation-evidence.mjs';
-import { disputeQuestion, requiresReview } from './intent.mjs';
+import { guidedTopics, disputeQuestion, requiresReview } from './intent.mjs';
 import { reject } from './tool-protocol.mjs';
 
 const invalid=()=>reject('invalid_record',422);
@@ -85,18 +85,20 @@ export async function reconcileParticipation(ports,c) {
   const {repo}=ports;
   if (!repo.disputes || c.source!=='telegram' || c.status!=='in_review' || c.evidence || c.ref ||
       c.topic!=='reward' || requiresReview(c.text)) return false;
-  if (/чуж|друг[ау]|возврат|покупк|перевод|не (?:получ|приш|поступил)/iu.test(c.text)) return false;
-  const topic=disputeQuestion(c.text);
-  if (!['duration','amount'].includes(topic)) return false;
+  if (/перевод|не (?:получ|приш|поступил)/iu.test(c.text) || !guidedTopics(c.text).length) return false;
   const claim=await subject(repo,c),{r,revision}=claim;
   if (!r || r.status!=='paid') return false;
   const thread=await readThread(repo,claim);
-  if (!thread?.binding || thread.answer || thread.selected || thread.uid==null) return false;
+  if (!thread?.binding || thread.answer || thread.uid==null) return false;
+  const options=guidedTopics(c.text);
+  if (thread.selected && !options.includes(thread.selected)) return false;
+  const topic=thread.selected==='role' ? 'amount' : thread.selected || disputeQuestion(c.text);
+  if (!['duration','amount'].includes(topic)) return false;
   if (topic==='duration') {
     const interval=shiftTimes(thread.text);
     if (!interval) return false;
     claim.intervals=[interval];
-  } else if (!/^проверить роль$/iu.test(thread.text) || !/ставк|рол[ьи]|помогал/iu.test(c.text)) return false;
+  } else if (!/^проверить роль$/iu.test(thread.text) || (thread.selected!=='role' && !/ставк|рол[ьи]|помогал/iu.test(c.text))) return false;
   const sources=participationSources({...ports,...readers(repo)});
   const outcome=await assessParticipation({subject:topic,claim,sources});
   if (topic==='amount' && outcome.status==='explained') {

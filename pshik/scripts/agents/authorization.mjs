@@ -3,7 +3,7 @@
 import { confirmedPair } from './venue-workflow.mjs';
 import { randomUUID } from 'node:crypto';
 import { isReceiptClaim, isUnclearReceiptQuery } from './intent.mjs';
-import { readThread, subject } from './investigations.mjs';
+import { confirmedMissing, readThread, subject } from './investigations.mjs';
 
 const key = revision => 'issuer-authorization:'+revision;
 const claimKey = id => 'claim-authorization:'+id;
@@ -52,9 +52,10 @@ export async function pendingPayment(db,c,pairId) {
   const input=await subject(db,c);
   if (!await confirmedPair(db,c,pairId)) return;
   if (!pairId && !isReceiptClaim(c.text)) {
-    if (!isUnclearReceiptQuery(c.text)) return;
     const thread=await readThread(db,input);
-    if (!thread?.text || !isReceiptClaim(thread.text)) return;
+    if (thread?.selected==='missing') {
+      if (!await confirmedMissing(db,input,thread)) return;
+    } else if (!isUnclearReceiptQuery(c.text) || !thread?.text || !isReceiptClaim(thread.text)) return;
   }
   const proposal=await db.getCase(link.proposal);
   if (!matches(proposal,input.r) || proposal.address!==c.address || proposal.program!==c.program) return;

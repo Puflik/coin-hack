@@ -1,4 +1,5 @@
-import {cases,log} from './cases.mjs';
+import {corrections} from '../../pshik/scripts/agents/participation-journal.mjs';
+import {cases as original,fresh,participants,log} from './cases.mjs';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {isReceiptClaim,disputeQuestion} from '../../pshik/scripts/agents/intent.mjs';
@@ -24,8 +25,12 @@ assert.equal(new URL(database).pathname,'/pshik_bench18');
 // Never infer that consent from the text or from model output in production.
 const control=process.argv.includes('--control');
 const followup=process.argv.includes('--followup');
-const mode=control?'control':followup?'followup':'flow';
-if(mode==='flow') assert(process.env.PSH_TEST_CHAT_TOKEN);
+const guided=process.argv.includes('--guided');
+const series=process.argv.includes('--fresh')?'fresh':'original';
+const cases=series==='fresh'?fresh:original;
+assert(guided || series==='original');
+const mode=guided?series:control?'control':followup?'followup':'flow';
+if(guided || mode==='flow') assert(process.env.PSH_TEST_CHAT_TOKEN);
 const logbook=log(mode+'.jsonl');
 function controlledText(s) {
   if(s.target==='review') return s.text;
@@ -55,7 +60,7 @@ async function batch(group) {
     await repo.telegramLink(101,address);
     const actor=await data.bootstrapAdmin('fixture','Fixture',random());
     const env={HACK_COIN_API_TOKEN:random(),PSH_ARBITER_TOKEN:random(),PSH_REVIEW_MODE:'roles',
-      PSH_CHAT_URL:'http://127.0.0.1:4191',PSH_CHAT_TOKEN:process.env.PSH_TEST_CHAT_TOKEN};
+      PSH_CHAT_URL:guided?process.env.PSH_TEST_CHAT_URL:'http://127.0.0.1:4191',PSH_CHAT_TOKEN:process.env.PSH_TEST_CHAT_TOKEN};
     Object.assign(process.env,env);
     const ledger=agentLedger(net,provider);
     const core=integration({repo,net,seed,env,ledger,provider,data});
@@ -114,7 +119,7 @@ async function batch(group) {
         }
       }
       const start=Date.now();
-      const chat=mode!=='flow'?null:await rest('demo/arbiter/chat',{...member,question:s.text});
+      const chat=!guided && mode!=='flow'?null:await rest('demo/arbiter/chat',{...member,question:s.text});
       const ms=Date.now()-start;
       const text=control?controlledText(s):s.text;
       const {report_id:id}=await rest('reports',{...member,text,topic:'reward',program},201);
@@ -126,10 +131,23 @@ async function batch(group) {
     await sweep();
     for(const record of records) {
       const {s,id}=record;
-      const view=await card(id);
+      let view=await card(id);
       record.initial=(await repo.getCase(id)).status;
       record.question=view.question;
       record.buttons=Object.keys(view.receipt_choices||{});
+      if (guided && view.receipt_choices) {
+        // Participant scripts are fixed before the run. No verdict, fixture
+        // state, or model prediction is passed to the choice endpoint.
+        const actions=participants[series];
+        const action=Object.keys(actions).find(a=>actions[a].includes(s.id)) || 'missing';
+        const token=view.receipt_choices[action];
+        if (token) {
+          view=await rest('reports/choice',{...member,token});
+          assert.equal(view.report_id,id);
+          record.clicked=action;
+          await rest('reports/choice',{...member,token},409);
+        }
+      }
       const reply=s.reply || (followup && ['paid','issue'].includes(s.target)
         ? 'Не пришли монеты за участие' : null);
       if(view.question && view.revision && reply){
@@ -143,7 +161,9 @@ async function batch(group) {
     const final=await ledger.rewardSnapshot();
     assert.deepEqual(final.payments,after.payments);
     assert(final.balanced);
-    for(const {s,text,id,key,program,initial,question,buttons,replied,chat,ms} of records) {
+    const {items:queue}=await corrections(repo);
+    for(const {s,text,id,key,program,initial,question,buttons,replied,chat,ms,clicked} of records) {
+      const correction=queue.find(item=>item.report_id===id)?.difference;
       const c=await repo.getCase(id),r=await repo.getReport(key);
       const view=await card(id);
       const prior=before.payments.filter(x=>x.program===program);
@@ -155,7 +175,7 @@ async function batch(group) {
       const action=closed?(c.status==='resolved'?'explain':prior.length?'paid':'issue'):'review';
       const valid=closed?proof && c.tx===r.tx && c.amount===s.amount && !!view.resolution && view.tx===r.tx:
         rows.length===prior.length && (!s.paid || proof);
-      logbook.save({id:s.id,chat,ms,text,receipt:isReceiptClaim(text),topic:disputeQuestion(text),
+      logbook.save({id:s.id,chat,ms,text,clicked,correction,receipt:isReceiptClaim(text),topic:disputeQuestion(text),
         initial,question,buttons,replied:!!replied,status:c.status,action,valid,before:prior.length,
         after:rows.length,amount:rows[0]?.amount,tx:rows[0]?.tx,resolution:view.resolution,note:view.evidence_note});
     }

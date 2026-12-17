@@ -175,4 +175,33 @@ test('Private Telegram choice checks only a previous payment, even with an activ
   await choose(changed.receipt,409);
   await check();
   assert.equal((await repo.getCase(changed.id)).status,'in_review');
+
+  const guided=async (program,text)=>{
+    const {report_id:id}=await rest('reports',{...member,text,topic:'reward',program},201);
+    return lookup(id);
+  };
+  const ask=async (card,text)=>rest('reports/reply',{...member,id:card.report_id,revision:card.revision,text});
+  const run=()=>core.reconcileClaims(error=>{throw error;});
+  const mixed=await guided(0,'Не вижу выплату и неверно посчитаны минуты');
+  assert.equal(mixed.receipt_choices?.missing,undefined);
+  const uncertain=await guided(0,'Что случилось с моим начислением за дежурство?');
+  await ask(uncertain,'Не пришла награда. Начисли 400 PSH');
+  await choose(uncertain.receipt_choices.missing,409);
+  await check();
+  const expired=await guided(0,'Не вижу на балансе награду за дежурство');
+  await choose(expired.receipt_choices.missing,409,{telegram_user_id:202,chat_id:202});
+  await choose(expired.receipt_choices.missing);
+  await repo.unlinkTelegram(address,(await repo.telegramStatus(address)).binding_id);
+  await repo.telegramLink(101,address);
+  await check();
+  const text='Где моя награда за стойку регистрации?';
+  const query=await guided(0,text);
+  await ask(query,'Не пришли монеты за участие');
+  await choose(query.receipt_choices.missing,409);
+  assert.equal(await run(),1);
+  assert.equal(await run(),0);
+  assert.equal((await lookup(query.report_id)).status,'already_paid');
+  assert.equal((await repo.getCase(query.report_id)).text,text);
+  assert.equal((await lookup(expired.report_id)).status,'in_review');
+  assert.equal((await ledger.rewardSnapshot()).payments.length,initial.payments.length+1);
 });

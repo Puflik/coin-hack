@@ -138,7 +138,8 @@ class Checks(unittest.IsolatedAsyncioTestCase):
                     proc = await asyncio.create_subprocess_exec(
                         sys.executable, "-B", "-m", "arbiter_demo.fastify", "arbiter", "--investigate",
                         "--records", str(path), *extra,
-                        env={"HACK_COIN_API_URL": str(server.make_url("/")), "PSH_MCP_TOKEN": os.urandom(32).hex()},
+                        env={"HACK_COIN_API_URL": str(server.make_url("/")), "PSH_MCP_TOKEN": os.urandom(32).hex(),
+                             "PYTHONUTF8": "1", **({"SystemRoot": os.environ["SystemRoot"]} if os.name == "nt" else {})},
                         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                     )
                     try:

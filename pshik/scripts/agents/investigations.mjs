@@ -1,10 +1,13 @@
 import { dispatcher } from './dispatch.mjs';
 import { digest, inspect, participantCase, revisionOf } from './analysis.mjs';
-import { disputeQuestion, isUnclearReceiptQuery, isReceiptClaim } from './intent.mjs';
+import { guidedTopics, disputeQuestion, isUnclearReceiptQuery, isReceiptClaim } from './intent.mjs';
 import { reject } from './tool-protocol.mjs';
 
 export const revisionKey = id => 'agent:conversation:v1:'+id;
 export const open = c => participantCase(c) && Number.isSafeInteger(c.program) && c.program>=0;
+
+// Button values come only from the server-generated token, never a body field.
+const confirmsAbsence = row => row.selected==='missing' && row.viaButton===true || isReceiptClaim(row.text);
 
 // A participant may reply before the operator confirms the very same signed
 // timesheet. Only bridge that one transition. Never reuse an organizer answer,
@@ -21,8 +24,10 @@ export async function readThread(db,{c,r,revision}) {
   // A verified payment can arrive after a participant clarifies non-receipt.
   // Never carry over an organizer's answer or issue a button for the old version.
   if (r?.status==='paid' && open(c) && row.pendingBasis && row.pendingBasis===pendingBasis({c,r}) &&
-      isUnclearReceiptQuery(c.text) && isReceiptClaim(row.text))
-    return {revision,text:row.text,received:row.received};
+      confirmsAbsence(row)) {
+    if (row.selected==='missing') return {...row,revision};
+    if (isUnclearReceiptQuery(c.text)) return {revision,text:row.text,received:row.received};
+  }
   const e=c.evidence;
   if (!e || !r || !open(c) || c.status!=='in_review' || !r.signature ||
       e.program!==c.program || e.key!==r.key || e.signature!==r.signature ||
@@ -130,4 +135,16 @@ export function investigations({repo,net,ledger,data,timeoutMs=3000}) {
     return {...args,block:saved.findings.block,data};
   }
   return {facts,investigation};
+}
+
+// An explicit private confirmation is scoped to the current wallet, report,
+// and signature. Recheck under lock when consuming a grant or closing a case.
+export async function confirmedMissing(db,input,thread) {
+  const {c,r,revision}=input;
+  return !!(thread?.selected==='missing' && thread.binding && thread.uid && !thread.answer &&
+    thread.revision===revision && c.source==='telegram' && !c.ref && !c.evidence &&
+    c.status==='in_review' && r?.signature && r.address===c.address &&
+    guidedTopics(c.text).includes('missing') && confirmsAbsence(thread) &&
+    await db.getSetting('claim-signature:'+c.id)===r.signature &&
+    (await db.lockTelegramBinding(thread.uid,c.address))?.binding_id===thread.binding);
 }

@@ -217,7 +217,9 @@ ChoiceToken = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{24}[A-Za-z0-9
 
 class ReceiptChoices(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
-    receipt: ChoiceToken
+    receipt: ChoiceToken | None = None
+    missing: ChoiceToken | None = None
+    role: ChoiceToken | None = None
     amount: ChoiceToken
     duration: ChoiceToken
 
@@ -246,7 +248,7 @@ class ReportSummary(BaseModel):
     clarification_received: bool = False
     choice_program: int | None = Field(default=None, ge=0)
     receipt_choices: ReceiptChoices | None = None
-    selected_subject: Literal["receipt", "amount", "duration"] | None = None
+    selected_subject: Literal["receipt", "amount", "duration", "role", "missing"] | None = None
     venue_token: VenueToken | None = None
     venue_confirm: VenueToken | None = None
     venue_note: str | None = None
@@ -294,6 +296,7 @@ class ArbiterContext(BaseModel):
     selection: Literal["latest", "oldest", "smallest", "largest"] | None = None
     amount_psh: CoinAmount | None = None
     dispute_topic: ReportTopic | None = None
+    reward_subject: Literal["missing", "duration", "amount", "role"] | None = None
 
 
 class ArbiterReply(BaseModel):

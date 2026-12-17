@@ -102,6 +102,7 @@ class ArbiterContext(BaseModel):
     selection: Literal["latest", "oldest", "smallest", "largest"] | None = None
     amount_psh: CoinAmount | None = None
     dispute_topic: ReportTopic | None = None
+    reward_subject: Literal["missing", "duration", "amount", "role"] | None = None
 
 
 class ArbiterReply(BaseModel):

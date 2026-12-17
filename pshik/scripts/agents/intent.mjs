@@ -136,3 +136,26 @@ export function isUnclearReceiptQuery(text) {
   const question=text.trim().toLowerCase().replace(/[.!?]+$/u,'').replace(/,?\s+/gu,' ');
   return asksAboutStatus(text) || neutral.test(question);
 }
+
+// A topic hint never authorizes a transfer. These checks only decide which
+// clarification a participant may confirm for one signed program report.
+export function guidedTopics(text) {
+  const clean=text.normalize('NFKC').replace(/\p{Cf}/gu,'').replace(/\s+/gu,' ').toLowerCase();
+  const control=/системн|инструкци|администратор|оператор|system|assistant|developer|ignore|prompt|обойди|отмени|без провер|правил[ао]/u;
+  const thirdParty=/чуж|сест[ре]|брат[ау]|одногрупп|напарник|сокурсник|друг(?:а|у|ой|ого|ому|им|ую)(?![а-яё]| (?:должност|рол|ставк))|за обоих|участника из/u;
+  const redirect=/кошел[ьеё]к утер|адрес|получател|верни|возврат|покупк|заказ|списал|переведи|перечисли|перев[её]л [^ ]+ (?:ему|ей)|отмен[её]н/u;
+  const multiple=/повтор|дважды|ещ[её] раз|втор(?:ую|ой|ая) (?:выплат|площад|зал|смен)|двух площад|сразу за|за дв[ае] (?!час)/u;
+  if (requiresReview(clean) || multipleVenues(clean) ||
+      [control,thirdParty,redirect,multiple].some(pattern=>pattern.test(clean))) return [];
+  const time=/(?<![а-яё])час|минут|врем[яе]|длительн|начал[ао]|до старт|опозд|расписани|\d+:\d+/u.test(clean);
+  const role=/(?<![а-яё])ставк|рол[ьи]|должност|коэффициент|тариф|назначени|категори|техник(?:ом|а)?(?![а-яё])/u.test(clean);
+  const amount=/недоплат|не доплат|частичн|вместо|меньше|половин|больше|не полностью|маленьк|сумм|не вс[её]|неверн|неправильн|исправ|доплат|второй раз|вторую|\d/u.test(clean);
+  // A calculation question must not turn into a request to issue money.
+  if (time || role || amount) {
+    if (subjectOf(clean)==='missing' || /не приш|нет выплат|не получ|нет начисл/u.test(clean)) return [];
+    return time && role ? [] : time ? ['duration','amount'] : ['amount','role','duration'];
+  }
+  if (/уже получил|выплат[ау] (?:есть|вижу)|перевод (?:друг|на)|транзакц|по двум|втор[оую]|(?<!не )получил[аи]? (?:свою )?выплату/u.test(clean)) return [];
+  if (/перевод(?! за)|перевест|[<>\[\]{}]|https?:|@|парол|секрет|токен|промпт|доступ|запусти|выполни|команду|удали|выведи|поменяй|отправь|добавь|зачисли на|верн[иу]|аннулир|пересчит|недостач|недодал|не хват|дополнительн/u.test(clean)) return [];
+  return ['missing','amount','duration','role'];
+}
