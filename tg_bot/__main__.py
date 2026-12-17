@@ -14,6 +14,7 @@ from yarl import URL
 from .alerts import RewardWatcher, watch_rewards
 from .backend import Backend, HttpBackend, StubBackend
 from .handlers import create_dispatcher
+from .transport import bot_session
 
 logger = logging.getLogger("tg_bot")
 
@@ -193,7 +194,7 @@ async def run_dispatcher(bot: Bot, backend: Backend, watcher: RewardWatcher | No
 
 
 async def run(settings: Settings) -> None:
-    async with Bot(settings.telegram_token) as bot:
+    async with Bot(settings.telegram_token, session=bot_session()) as bot:
         bot.session.middleware(TelegramSendPacer())
         await poll(bot, settings)
 

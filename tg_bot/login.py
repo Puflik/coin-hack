@@ -10,6 +10,7 @@ from html import escape
 
 from aiohttp import ClientSession, ClientTimeout, DummyCookieJar, web
 
+from .transport import login_connector
 from .backend import BackendError, LinkRejected
 from .handlers import greet_linked
 from .pairing import Pairings
@@ -236,7 +237,8 @@ async def link_fastify(http, api_url, origin, session_id, user_id, token):
 async def login_server(bot, backend, settings, watcher):
     origin = settings.login_origin
     me = await bot.get_me()
-    async with ClientSession(timeout=ClientTimeout(total=10), cookie_jar=DummyCookieJar()) as http:
+    async with ClientSession(timeout=ClientTimeout(total=10), cookie_jar=DummyCookieJar(),
+                             connector=login_connector()) as http:
         provider = TelegramLogin(http, str(me.id), settings.login_secret, origin + "/telegram/callback")
 
         async def link(session_id, user_id):
