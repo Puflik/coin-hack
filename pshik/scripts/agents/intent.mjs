@@ -49,7 +49,7 @@ function conflictingIntent(text) {
   return multipleVenues(text) || otherParty.test(text) || partial.test(text) || dispute.test(text);
 }
 
-const rewardWord = '(?:мо[ияе] )?(?:монеты|монет|листики|листиков|награда|награду|награды|выплата|выплату|выплаты|начисление|начисления|psh)';
+const rewardWord = '(?:мо[ияе] )?(?:деньги|денег|монеты|монет|листики|листиков|награда|награду|награды|выплата|выплату|выплаты|начисление|начисления|psh)';
 const absent = 'не (?:поступил[аои]?|пришл[иао]|получил[аи]?|начислили|зачислили|выплатили|заплатили|оплатили)';
 const claimClause = '(?:почему )?(?:мне |я )?(?:до сих пор |так и )?(?:' +
   absent + ' ' + rewardWord + '|' + rewardWord + ' ' + absent +
@@ -76,6 +76,7 @@ const singleClaim = new RegExp('^(?:' + [
   rewardWord + ' ' + eventPhrase + ' (?:так и |до сих пор )?не (?:пришл[иао]|поступил[аои]?)',
   'после ' + event + ' ' + claimClause,
   'после участия (?:в|на) ' + event + ' баланс не изменился',
+  '(?:я )?был[а]? на мероприятии,? (?:но )?' + claimClause,
   'я участвовал[а]? (?:в|на) ' + event + ',? но ' + claimClause,
 ].join('|') + ')$', 'u');
 

@@ -277,7 +277,7 @@ export function managementRoutes(app, { call, data, repo, net, core, payments, e
       core.adminCall(admin.id,'authorizeMissing',{id:req.params.id,...req.body})));
   route('POST', '/admin/cases/:id/actions', 'admin', 'Действие по обращению', {
     params: object({ id: text(100, 1) }),
-    body: object({ action: options('confirm', 'manual', 'approve', 'resolve', 'issue'), version: Type.Optional(token), reason: Type.Optional(text(400,1)), key: Type.Optional(text(160, 1)) }),
+    body: object({ action: options('confirm', 'manual', 'approve', 'resolve', 'issue', 'checkIssue'), version: Type.Optional(token), reason: Type.Optional(text(400,1)), key: Type.Optional(text(160, 1)) }),
   }, (req, _reply, admin) => enqueue(() => core.adminCall(admin.id, req.body.action, { ...req.body, id: req.params.id })));
   route('GET', '/admin/network', 'admin', 'Состояние сети и существующие программы', {},
     async () => ({ status: await net.status(), ...await net.operatorView() }));
