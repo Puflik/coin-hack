@@ -37,6 +37,8 @@ article img { width: 5rem; height: 5rem; object-fit: cover; border-radius: .4rem
 article small { color: #4a6050; }
 dialog { max-width: min(94vw, 29rem); border: 1px solid var(--border); border-radius: .65rem; color: inherit; }
 dialog::backdrop { background: rgb(23 38 29 / 55%); }
-.scanner-preview { display: grid; place-items: center; min-height: 9rem; padding: 1rem; text-align: center; border: 1px dashed var(--border); border-radius: .5rem; }
+dialog video { width: 100%; max-height: 44vh; background: #111; border-radius: .5rem; }
+dialog [data-result] { overflow-wrap: anywhere; }
+dialog [data-result] article { margin-bottom: 1rem; }
 .role input[readonly] { background: #f2f5ef; }
 @media (max-width: 34rem) { .role { grid-template-columns: 1fr 1fr; } }

@@ -143,6 +143,7 @@ export function managedEvents({ data, repo, net, core, attendance, seedCount }) 
     const freeRole = free && owner ? (await data.freeEnrollment(event.id, owner))?.role_position : 0;
     const { created_by, updated_by, ...publicEvent } = event;
     const role = chain?.role || freeRole || 0;
+    const checkin = owner && role ? await data.checkin(event.id, owner) : null;
     let report;
     if (chain && role) {
       report = await repo.getReport(`report:${program}:${chain.member}`);
@@ -159,7 +160,7 @@ export function managedEvents({ data, repo, net, core, attendance, seedCount }) 
         ...entry, position: index + 1,
         available: chain ? chain.seats[index + 1] : free ? entry.seats - (counts.find((item) => item.role_position === index + 1)?.total || 0) : 0,
       })),
-      ...(owner && { enrollment: role ? { role, paid: chain?.paid || false, report } : null }),
+      ...(owner && { enrollment: role ? { role, checked_in_at: checkin?.checked_in_at, paid: chain?.paid || false, report } : null }),
       sessions: chain ? eventSessions(event, attendance) : [],
     };
   }
@@ -179,10 +180,15 @@ export function managedEvents({ data, repo, net, core, attendance, seedCount }) 
     const event = await data.getEventByProgram(program);
     if (!event || !canEnroll(event)) fail(409, 'enrollment_closed', 'Запись на мероприятие закрыта');
     if (action.name === 'withdraw') {
+      await guardWithdrawal(event.id, tx.from.toLowerCase());
       const { member } = await net.programState(program, tx.from);
       const report = await repo.getReport(`report:${program}:${member}`);
       if (report && ['pending', 'review'].includes(report.status)) fail(409, 'report_submitted', 'Табель уже отправлен');
     }
+  }
+
+  async function guardWithdrawal(id, wallet) {
+    if (await data.checkin(id, wallet)) fail(409, 'already_present', 'Присутствие уже отмечено');
   }
 
   async function enrollment(id, owner, role, raw) {
@@ -190,6 +196,7 @@ export function managedEvents({ data, repo, net, core, attendance, seedCount }) 
     if (event.chain_program_id == null) {
       if (isFunded(event)) fail(409, 'program_not_published', 'Бюджет мероприятия ещё не зарезервирован');
       if (raw) fail(422, 'unexpected_enrollment_signature');
+      if (role === null) await guardWithdrawal(id, owner);
       await data.setFreeEnrollment(id, owner, role);
     } else {
       let tx;

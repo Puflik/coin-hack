@@ -11,7 +11,7 @@ const eventsWithRoles = `SELECT e.*, COALESCE((SELECT jsonb_agg(
     FROM event_roles r WHERE r.event_id = e.id), '[]'::jsonb) AS roles,
     (SELECT action FROM event_chain_operations WHERE event_id = e.id) AS chain_pending FROM events e`;
 const productFields = 'id, title, description, photo_url, category, price_psh, stock, pickup_location, pickup_details, status';
-const ordersWithItems = `SELECT o.id, o.wallet_address, o.status, o.total_psh, o.payment_tx_hash, o.created_at, o.paid_at,
+const ordersWithItems = `SELECT o.id, o.wallet_address, o.status, o.total_psh, o.payment_tx_hash, o.created_at, o.paid_at, o.picked_up_at,
   (SELECT jsonb_agg(to_jsonb(i) - 'order_id' ORDER BY i.product_id) FROM shop_order_items i WHERE i.order_id = o.id) AS items
   FROM shop_orders o`;
 
@@ -264,6 +264,15 @@ export function managementDb(pool) {
       FROM event_enrollments WHERE event_id = $1 GROUP BY role_position`, [id]),
     freeEnrollment: (id, owner) => one(pool, 'SELECT role_position FROM event_enrollments WHERE event_id = $1 AND wallet_address = $2', [id, owner]),
     freeStudentEnrollments: (owner) => rows(pool, 'SELECT event_id FROM event_enrollments WHERE wallet_address = $1', [owner]),
+    studentProfile: (wallet) => one(pool, 'SELECT display_name, group_name FROM wallets WHERE address = $1', [wallet]),
+    checkins: (id) => rows(pool, 'SELECT wallet_address, checked_in_at FROM event_checkins WHERE event_id = $1', [id]),
+    checkin: (id, wallet) => one(pool, 'SELECT checked_in_at FROM event_checkins WHERE event_id = $1 AND wallet_address = $2', [id, wallet]),
+    markPresent: (id, wallet, admin) => one(pool, `INSERT INTO event_checkins (event_id, wallet_address, checked_in_by)
+      VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING checked_in_at`, [id, wallet, admin]),
+    readyOrders: (wallet) => rows(pool, `${ordersWithItems} WHERE o.wallet_address = $1 AND o.status = 'paid'
+      AND o.picked_up_at IS NULL ORDER BY o.created_at`, [wallet]),
+    pickup: (id, wallet, admin) => one(pool, `UPDATE shop_orders SET picked_up_at = now(), picked_up_by = $3
+      WHERE id = $1 AND wallet_address = $2 AND status = 'paid' AND picked_up_at IS NULL RETURNING id, picked_up_at`, [id, wallet, admin]),
     freeParticipants: (id) => rows(pool, `SELECT w.address, w.display_name, w.group_name, e.role_position
       FROM event_enrollments e JOIN wallets w ON w.address = e.wallet_address WHERE e.event_id = $1 ORDER BY e.enrolled_at`, [id]),
     profilesByMember: (members) => rows(pool, 'SELECT member_id, address, display_name, group_name FROM wallets WHERE member_id = ANY($1::text[])', [members]),

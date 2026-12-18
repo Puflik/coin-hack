@@ -1,3 +1,4 @@
+import { studentQr, qrOwner, pickupProof, pickupOwner } from './student-qr.mjs';
 import { randomUUID } from 'node:crypto';
 import { Type } from '@sinclair/typebox';
 import { adminAuth, adminLoginPattern } from './admin-auth.mjs';
@@ -102,7 +103,44 @@ export function managementRoutes(app, { data, repo, net, core, payments, events,
     async (req) => events.view(found(await data.getEvent(req.params.id))));
   route('GET', '/admin/events', 'admin', 'Список мероприятий', {}, () => data.listEvents(true));
   route('GET', '/admin/events/:id', 'admin', 'Карточка мероприятия, участники, табели и резерв', byId(),
-    (req) => events.adminDetails(req.params.id));
+    async (req) => {
+      const details = await events.adminDetails(req.params.id);
+      const marks = await data.checkins(req.params.id);
+      const times = new Map(marks.map((row) => [row.wallet_address, row.checked_in_at]));
+      for (const student of details.participants) student.checked_in_at = times.get(student.address.toLowerCase());
+      return details;
+    });
+
+  const scan = object({ token: text(512, 1) });
+  route('POST', '/student/qr', 'student', 'QR студента на 60 секунд', {},
+    (_req, _reply, wallet) => studentQr(wallet));
+  route('POST', '/admin/events/:id/check-in', 'admin', 'Отметить участника по QR', byId(scan),
+    (req, _reply, admin) => enqueue(async () => {
+      const wallet = await qrOwner(req.body.token);
+      const event = found(await data.getEvent(req.params.id));
+      if (event.chain_pending) fail(409, 'event_busy', 'Дождитесь завершения операции с мероприятием');
+      const { enrollment } = await events.view(event, wallet);
+      if (!enrollment) fail(409, 'not_enrolled', 'Студент не записан на это мероприятие');
+      const student = found(await data.studentProfile(wallet));
+      const mark = await data.markPresent(event.id, wallet, admin.id);
+      if (!mark) fail(409, 'already_present', 'Присутствие уже отмечено');
+      return { ...student, ...mark };
+    }));
+  route('POST', '/admin/orders/by-qr', 'admin', 'Заказы студента к выдаче по QR', hasBody(scan),
+    async (req, _reply, admin) => {
+      const wallet = await qrOwner(req.body.token);
+      const student = found(await data.studentProfile(wallet));
+      const orders = await data.readyOrders(wallet);
+      for (const order of orders) order.confirmation = await pickupProof(wallet, admin.id, order.id);
+      return { student, orders };
+    });
+  route('POST', '/admin/orders/:id/pickup', 'admin', 'Выдать заказ по подтверждению из by-qr',
+    byId(object({ confirmation: text(512, 1) })), async (req, _reply, admin) => {
+      const wallet = await pickupOwner(req.body.confirmation, admin.id, req.params.id);
+      const result = await data.pickup(req.params.id, wallet, admin.id);
+      if (!result) fail(409, 'pickup_unavailable', 'Заказ уже выдан или недоступен');
+      return result;
+    });
   async function saveEvent(req, reply, admin, create = false) {
     const event = await enqueue(() => events.save(create ? null : req.params.id, req.body, admin.id));
     return reply.code(event.chain_pending ? 202 : create ? 201 : 200).send(event);

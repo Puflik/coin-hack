@@ -42,6 +42,8 @@ copyDir(web, dist, (p) => path.basename(p) === 'package.json' || path.basename(p
 
 const vendor = path.join(dist, 'vendor');
 fs.mkdirSync(vendor, {recursive: true});
+fs.copyFileSync(pkgFile('jsqr', 'dist/jsQR.js'), path.join(vendor, 'jsQR.js'));
+fs.copyFileSync(pkgFile('jsqr', 'LICENSE'), path.join(vendor, 'jsQR.LICENSE.txt'));
 fs.copyFileSync(pkgFile('ethers', 'dist/ethers.umd.min.js'), path.join(vendor, 'ethers.umd.min.js'));
 fs.copyFileSync(pkgFile('ethers', 'LICENSE.md'), path.join(vendor, 'ethers.LICENSE.md'));
 fs.copyFileSync(pkgFile('ganache', 'dist/web/ganache.min.js'), path.join(vendor, 'ganache.min.js'));

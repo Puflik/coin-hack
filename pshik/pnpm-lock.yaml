@@ -11,6 +11,9 @@ importers:
       ethers:
         specifier: 6.13.5
         version: 6.13.5(bufferutil@4.0.7)(utf-8-validate@6.0.3)
+      jsqr:
+        specifier: 1.4.0
+        version: 1.4.0
       solc:
         specifier: 0.8.28
         version: 0.8.28
@@ -124,6 +127,9 @@ packages:
 
   js-sha3@0.8.0:
     resolution: {integrity: sha512-gF1cRrHhIzNfToc802P800N8PpXS+evLLXfsVpowqmAFR9uwbi89WvXg2QspOmXL8QL86J4T1EpFu+yUkwJY3Q==}
+
+  jsqr@1.4.0:
+    resolution: {integrity: sha512-dxLob7q65Xg2DvstYkRpkYtmKm2sPJ9oFhrhmudT1dZvNFFTlroai3AWSpLey/w5vMcLBXRgOJsbXpdN9HzU/A==}
 
   level-concat-iterator@3.1.0:
     resolution: {integrity: sha512-BWRCMHBxbIqPxJ8vHOvKUsaO0v1sLYZtjN3K2iZJsRBYtp+ONsY6Jfi6hy9K3+zolgQRryhIn2NRZjZnWJ9NmQ==}
@@ -332,6 +338,8 @@ snapshots:
   is-buffer@2.0.5: {}
 
   js-sha3@0.8.0: {}
+
+  jsqr@1.4.0: {}
 
   level-concat-iterator@3.1.0:
     dependencies:

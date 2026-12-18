@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "ethers": "6.13.5",
+    "jsqr": "1.4.0",
     "solc": "0.8.28"
   },
   "devDependencies": {
