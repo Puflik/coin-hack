@@ -203,7 +203,7 @@ export function managementRoutes(app, { call, data, repo, net, core, payments, e
     const ids = new Set(free.map((entry) => entry.event_id));
     return listed.filter((event) => ids.has(event.id) || snapshot.programs[event.chain_program_id]?.my?.role).map(studentEvent);
   }
-  studentRoutes({ route, repo, data, net, call, enqueue, enrollments });
+  studentRoutes({ route, repo, data, net, call, enqueue, enrollments, core });
   route('GET', '/student/events/enrollments', 'student', 'Мои мероприятия', {},
     async (_req, _reply, owner) => enrollments(owner, await net.snapshot(owner)));
   route('PUT', '/student/events/:id/enrollment', 'student', 'Записаться на роль', byId(object({
@@ -277,7 +277,7 @@ export function managementRoutes(app, { call, data, repo, net, core, payments, e
       core.adminCall(admin.id,'authorizeMissing',{id:req.params.id,...req.body})));
   route('POST', '/admin/cases/:id/actions', 'admin', 'Действие по обращению', {
     params: object({ id: text(100, 1) }),
-    body: object({ action: options('confirm', 'manual', 'approve', 'resolve'), reason: Type.Optional(text(400,1)), key: Type.Optional(text(160, 1)) }),
+    body: object({ action: options('confirm', 'manual', 'approve', 'resolve', 'issue'), version: Type.Optional(token), reason: Type.Optional(text(400,1)), key: Type.Optional(text(160, 1)) }),
   }, (req, _reply, admin) => enqueue(() => core.adminCall(admin.id, req.body.action, { ...req.body, id: req.params.id })));
   route('GET', '/admin/network', 'admin', 'Состояние сети и существующие программы', {},
     async () => ({ status: await net.status(), ...await net.operatorView() }));

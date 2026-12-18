@@ -147,6 +147,28 @@ class LoginFlow(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("private", await response.text())
         self.link.assert_not_awaited()
 
+    async def test_local_pairing_only(self):
+        from tg_bot.login import create_login_app
+        from tg_bot.pairing import Pairings
+        origin = "http://127.0.0.1:3000"
+        env = dict(TELEGRAM_BOT_TOKEN="token", HACK_COIN_BACKEND="pshik", HACK_COIN_API_TOKEN="k"*32,
+                   HACK_COIN_API_URL="http://pshik:4184", PSH_LOCAL_PAIRING="1",
+                   PSH_TELEGRAM_LINK_TOKEN="z"*32, PSH_TELEGRAM_ORIGIN=origin)
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(Settings.from_env().login_origin, origin)
+            os.environ["PSH_TELEGRAM_ORIGIN"] = "http://example.org"
+            with self.assertRaises(StartupError):
+                Settings.from_env()
+        app = create_login_app(origin, None, self.link, self.welcome, "pshik_test_bot", Pairings())
+        async with TestClient(TestServer(app)) as client:
+            landing = await (await client.get("/telegram/login")).text()
+            self.assertNotIn("/telegram/start", landing)
+            self.assertEqual((await client.post("/telegram/start")).status, 404)
+            pair = await client.post("/telegram/pair", headers={"Origin": origin}, cookies={"pshik_session": SESSION})
+            self.assertIn("start=pair_", await pair.text())
+            self.assertTrue(pair.cookies["pshik_local_pair"]["httponly"])
+            self.link.assert_not_awaited()
+
     async def test_bot_pair_is_single_use_and_needs_both_session_and_consent(self):
         from types import SimpleNamespace
         from tg_bot.login import create_login_app

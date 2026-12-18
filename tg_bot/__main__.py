@@ -62,7 +62,13 @@ def safe_log_record(record: logging.LogRecord) -> bool:
 
     # Ошибки библиотеки могут содержать URL с токеном и данные обновления.
     if record.msg == "Failed to fetch updates - %s: %s":
-        record.msg = "Telegram не отдал обновления. Бот повторит запрос."
+        kind = record.args[0] if isinstance(record.args, tuple) and record.args else None
+        if kind == "TelegramConflictError":
+            record.msg = "Этот токен уже используется другим процессом getUpdates."
+        elif kind == "TelegramNetworkError":
+            record.msg = "Сетевая ошибка при получении обновлений Telegram."
+        else:
+            record.msg = "Telegram не отдал обновления. Бот повторит запрос."
     else:
         record.msg = "Ошибка при обработке обновления Telegram."
     record.args = ()
@@ -112,8 +118,11 @@ class Settings:
             try:
                 public = URL(login_origin)
                 login_port = int(os.getenv("TELEGRAM_LOGIN_PORT", "4185"))
-                if (mode != "pshik" or not login_secret or login_secret == telegram_token or
-                        public.scheme != "https" or str(public.origin()) != login_origin or
+                local_pair = (os.getenv("PSH_LOCAL_PAIRING") == "1" and not login_secret
+                              and public.scheme == "http" and public.host in {"127.0.0.1", "localhost"})
+                if (mode != "pshik" or login_secret == telegram_token or
+                        (not local_pair and (not login_secret or public.scheme != "https")) or
+                        str(public.origin()) != login_origin or
                         not 1 <= login_port <= 65535):
                     raise ValueError
             except ValueError:
