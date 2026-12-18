@@ -3,14 +3,14 @@
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Shield, Upload, Wallet } from "lucide-react";
+import { Shield, Wallet } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useDeviceAddress, useSession } from "@/hooks/use-legacy-base";
+import { useDeviceAddress, useSession } from "@/hooks/use-session";
 import { authenticate, errorText, type Input } from "@/lib/auth";
 import { Button } from "./ui/button";
 
 const modes = {
-  device: "Ключ этого устройства", join: "Новый кошелёк", restore: "Из файла",
+  device: "Ключ этого устройства", join: "Новый кошелёк",
 } as const;
 
 function readInput(form: HTMLFormElement, mode: Input["mode"], address: string | null): Input {
@@ -19,11 +19,6 @@ function readInput(form: HTMLFormElement, mode: Input["mode"], address: string |
   if (mode === "device") {
     if (!address) throw new Error("На устройстве нет ключа.");
     return { mode, address, password };
-  }
-  if (mode === "restore") {
-    const file = values.get("file");
-    if (!(file instanceof File) || !file.size) throw new Error("Выберите файл ключа.");
-    return { mode, file, password };
   }
   const login = String(values.get("login")).trim().toLowerCase();
   if (!/^[a-z0-9_.-]{3,48}$/.test(login)) throw new Error("Логин — от 3 до 48 латинских букв, цифр или знаков . _ -");
@@ -58,7 +53,8 @@ export function AuthForm({ initial, origin }: { initial: "login" | "join"; origi
       await cache.cancelQueries({ queryKey: ["me"] });
       cache.removeQueries({ queryKey: ["wallet"] });
       cache.setQueryData(["me"], account);
-      router.replace("/keys");
+      try { sessionStorage.setItem("offer-telegram", account.address); } catch {}
+      router.replace("/");
     } catch (reason) {
       setError(errorText(reason));
     } finally { setBusy(false); }
@@ -69,7 +65,7 @@ export function AuthForm({ initial, origin }: { initial: "login" | "join"; origi
     <div>
       <h1 style={login ? undefined : { fontSize: "var(--fs-h2)" }}>{login ? "Вход в Пшик" : "Кошелёк «Пшик»"}</h1>
       {!login && <p className="muted small mt-2">Ключ создаётся в браузере. Сеть регистрирует кошелёк по подписи одноразового запроса.</p>}
-      {me && <p className="small mt-2">Вы вошли как <Link href="/keys">{me.name}</Link>. Новый вход сменит аккаунт.</p>}
+      {me && <p className="small mt-2">Вы вошли как <Link href="/profile">{me.name}</Link>. Новый вход сменит аккаунт.</p>}
     </div>
     {!login && <>
       <Link href="/login">Уже есть аккаунт? Войти по логину</Link>
@@ -93,11 +89,8 @@ export function AuthForm({ initial, origin }: { initial: "login" | "join"; origi
           <input className="input" name="group" maxLength={24} placeholder="ИСТб-2401" />
         </label>
       </>}
-      {mode === "restore" && <label className="field">Файл ключа
-        <input className="input" name="file" type="file" accept=".json,application/json" required />
-      </label>}
       {mode === "device" && <p className="muted small break-all">{address}</p>}
-      <label className="field">{login ? "Пароль" : mode === "restore" ? "Пароль от файла" : "Пароль этого устройства"}
+      <label className="field">{login ? "Пароль" : "Пароль этого устройства"}
         <input className="input" name="password" type="password" required minLength={join ? 8 : undefined}
           autoComplete={join ? "new-password" : "current-password"} />
       </label>
@@ -113,12 +106,11 @@ export function AuthForm({ initial, origin }: { initial: "login" | "join"; origi
       </>}
       {error && <p className="field__error mt-2" role="alert">{error}</p>}
       <Button type="submit" className="btn--block mt-4" disabled={busy}>
-        {busy ? "Открываем кошелёк…" : login ? "Войти" : mode === "restore" ?
-          <><Upload className="icon" /> Восстановить кошелёк</> :
+        {busy ? "Открываем кошелёк…" : login ? "Войти" :
           <><Wallet className="icon" /> {join ? "Создать кошелёк и подать заявку" : "Открыть кошелёк"}</>}
       </Button>
     </form>
-    {login ? <Link className="btn" href="/join">Создать кошелёк или восстановить из файла</Link> :
+    {login ? <Link className="btn" href="/join">Создать кошелёк</Link> :
       <p className="muted micro"><Shield className="icon icon--sm" /> Сервер хранит зашифрованную копию кошелька. Пароль расшифровывает её в браузере.</p>}
   </div></div>;
 }

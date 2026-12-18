@@ -22,7 +22,7 @@ export default function Catalog() {
     {query.isPending ? "Загрузка…" : query.error ? <Notice error={query.error} retry={query.refetch} /> :
       products?.length ? <div className="product-grid">
         {products.map(p => <Link key={p.id} href={"/catalog/" + p.id} className={p.stock ? "product-card" : "product-card product-card--sold"}>
-          {p.photo_url && <img className="product-card__img" src={p.photo_url.startsWith("/") ? "/legacy" + p.photo_url : p.photo_url} alt="" />}
+          {p.photo_url && <img className="product-card__img" src={p.photo_url} alt="" />}
           <span className="product-card__title">{p.title}</span>
           <span className="product-card__price">{money(p.price_psh)}</span>
           <span><span className={p.stock ? "badge badge--outline" : "badge badge--err"}>

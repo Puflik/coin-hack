@@ -61,7 +61,7 @@ export default function Scan() {
 
   return <div className="container" style={{ maxWidth: 560 }}>
     <Back /><h1>Сканировать адрес</h1>
-    <Script src="/legacy/vendor/jsQR.js" onReady={() => setReady(true)}
+    <Script src="/vendor/jsQR.js" onReady={() => setReady(true)}
       onError={() => setError("Сканер недоступен. Введите адрес вручную.")} />
     <div className="card card--glass mt-6 center scan-box">
       {scanning ? <video playsInline muted ref={video} /> : <img src="/assets/mascot/st-wave.webp" width={90} alt="" />}

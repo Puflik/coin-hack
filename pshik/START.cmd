@@ -17,7 +17,7 @@ if not exist "server\node_modules\fastify\package.json" (
   if errorlevel 1 (pause & exit /b 1)
 )
 if not defined DATABASE_URL set "DATABASE_URL=postgresql://pshik:pshik-dev@127.0.0.1:5432/pshik"
-node scripts\build.mjs
+node scripts\compile.mjs
 if errorlevel 1 (pause & exit /b 1)
 node scripts\local.mjs
 pause

@@ -4,12 +4,12 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Page, Photo, Login, Notice, Confirm } from "@/components/campus";
-import { useSession } from "@/hooks/use-legacy-base";
+import { useSession } from "@/hooks/use-session";
 import { eventsApi, type EventDetails } from "@/lib/campus";
 import { date, money } from "@/lib/student-wallet";
 
 const format = (iso: string) => date(Date.parse(iso) / 1000);
-const inputTime = (time: number) => new Date((time + 5 * 3600) * 1000).toISOString().slice(0, 16);
+const inputTime = (time: number) => new Date((time + 5 * 3600) * 1000).toISOString().slice(11, 16);
 const statuses: Record<string,string> = { pending: "На проверке", paid: "Начислено", rejected: "Отклонён", review: "На ручной проверке" };
 
 export default function EventPage() {
@@ -78,8 +78,11 @@ function Enrollment({ item, address }: { item: EventDetails; address?: string })
             const start = form.get("start-" + s.index);
             const end = form.get("end-" + s.index);
             if (!start && !end) continue;
-            const a = Date.parse(start + ":00+05:00") / 1000;
-            const b = Date.parse(end + ":00+05:00") / 1000;
+            if (!start || !end) throw new Error("Заполните начало и окончание смены.");
+            const day = new Date((s.start + 18000) * 1000).toISOString().slice(0,10);
+            const at = (value: FormDataEntryValue) => Date.parse(day + "T" + value + ":00+05:00") / 1000;
+            const a = at(start);
+            const b = at(end) + (end === "00:00" ? 86400 : 0);
             if (!(a < b && a >= s.start && b <= s.end && b * 1000 <= Date.now()))
               throw new Error("Укажите прошедшее время в пределах мероприятия.");
             intervals.push([a,b]);
@@ -92,10 +95,11 @@ function Enrollment({ item, address }: { item: EventDetails; address?: string })
         {sessions.map(s => {
           const old = report?.intervals?.find(([start]) => start >= s.start && start < s.end);
           return <div className="mt-3" key={s.index}>
-            <p className="small muted">{date(s.start)} — {date(s.end)} · Екатеринбург</p>
-            <div className="row wrap gap-3">
+            <b>{new Date(s.start*1000).toLocaleDateString("ru-RU",{day:"numeric",month:"long",year:"numeric",timeZone:"Asia/Yekaterinburg"})}</b>
+            <p className="small muted">{inputTime(s.start)} — {inputTime(s.end)} · Екатеринбург</p>
+            <div className="shift-time">
               {["Начало","Окончание"].map((label,i) => <label key={label} className="field">{label}
-                <input type="datetime-local" className="input" name={(i ? "end-" : "start-") + s.index}
+                <input type="time" step={60} className="input" name={(i ? "end-" : "start-") + s.index}
                   defaultValue={old ? inputTime(old[i]) : ""} />
               </label>)}
             </div>

@@ -6,7 +6,6 @@ type Credentials = { login: string; password: string };
 export type Input =
   | ({ mode: "join"; name: string; group: string } & Credentials)
   | ({ mode: "login" } & Credentials)
-  | { mode: "restore"; file: File; password: string }
   | { mode: "device"; address: string; password: string };
 
 export function errorText(error: unknown) {
@@ -20,10 +19,6 @@ export function errorText(error: unknown) {
 
 async function prepare(input: Input) {
   const { password } = input;
-  if (input.mode === "restore") {
-    if (input.file.size > 65536) throw new Error("Файл ключа слишком большой.");
-    return restore(await input.file.text(), password);
-  }
   if (input.mode === "device") return restore(stored(input.address), password);
   if (input.mode === "join") return create(password);
   const account = await request("v1/auth/keystore", z.object({ keystore: z.string() }), {

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowDownLeft, Bell, FileText, Leaf, Lock, QrCode, Send } from "lucide-react";
+import { ArrowDownLeft, FileText, Leaf, Lock, QrCode, Send } from "lucide-react";
 import { money, short, walletApi } from "@/lib/student-wallet";
 import { Copy, State, useStudent } from "@/components/wallet/common";
 import { Transactions } from "@/components/wallet/transactions";
@@ -19,7 +19,7 @@ export default function WalletPage() {
   return <div className="container">
     <div className="page-head"><div><h1>Кошелёк</h1>
       <p className="page-head__sub muted">Привет, {name.split(" ")[0]}! Здесь видно, сколько PSH доступно и за что они начислены.</p>
-    </div><a className="btn-icon bell" href="/inbox" aria-label="Уведомления"><Bell className="icon" /></a></div>
+    </div></div>
     <div className="split split--even">
       <div className="col gap-4">
         <div className="psh-card">

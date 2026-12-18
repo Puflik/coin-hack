@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useSession } from "@/hooks/use-legacy-base";
+import { useSession } from "@/hooks/use-session";
 import { shop } from "@/lib/campus";
 import { Page, Login, Notice } from "@/components/campus";
 import { OrderCard, orderStates } from "@/components/order";

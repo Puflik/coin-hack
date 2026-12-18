@@ -1,9 +1,9 @@
 "use client";
 
 import { ArbiterButton } from "./arbiter";
-import { useSession } from "@/hooks/use-legacy-base";
-import { usePathname } from "next/navigation";
-import { useLayoutEffect } from "react";
+import { useSession } from "@/hooks/use-session";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useLayoutEffect } from "react";
 import Link from "next/link";
 import { KeyRound, Bell, Calendar, ChevronRight, Store, User, Wallet } from "lucide-react";
 import { Button } from "./ui/button";
@@ -16,13 +16,25 @@ const links = [
   { path: "profile", label: "Профиль", Icon: User },
 ];
 
-export function Shell({ origin, children }: { origin: string; children: React.ReactNode }) {
+export function Shell({ children }: { children: React.ReactNode }) {
+  const path = usePathname();
+  return path === "/admin" || path.startsWith("/admin/") ? children : <StudentShell>{children}</StudentShell>;
+}
+
+function StudentShell({children}: {children: React.ReactNode}) {
+  const router = useRouter();
   const { data: me, isPending } = useSession();
   const pathname = usePathname();
   const wallet = pathname === "/wallet" || pathname.startsWith("/wallet/");
   useLayoutEffect(() => {
     document.body.classList.toggle("page--wallet", wallet);
   }, [wallet]);
+  const guestOnlyRedirect = !me && (wallet || pathname === "/profile");
+  useEffect(() => {
+    if (!isPending && guestOnlyRedirect) router.replace("/");
+  }, [guestOnlyRedirect, isPending, router]);
+  if (guestOnlyRedirect) return null;
+  const tabs = me ? links : links.slice(1,3);
   const destination = (path: string) => path === "profile" ? "/profile" : "/" + path;
   const active = pathname.startsWith("/orders") ? "catalog" : pathname.split("/")[1];
   const logo = <img src="/assets/mascot/leaf-green.png" alt="" />;
@@ -31,7 +43,7 @@ export function Shell({ origin, children }: { origin: string; children: React.Re
     <aside className="rail">
       <a className="rail__logo" href="/">{logo}<span className="rail__word">Пшик<small>ИРИТ–РТФ</small></span></a>
       <nav className="rail__nav" aria-label="Основные разделы">
-        {links.slice(0, -1).map(({ path, label, Icon }) =>
+        {tabs.filter(item => item.path !== "profile").map(({ path, label, Icon }) =>
           <Link prefetch={false} key={path} className={active === path ? "nav-item nav-item--active" : "nav-item"} href={destination(path)}><Icon className="icon" /> {label}</Link>)}
       </nav>
       <div className="rail__foot">
@@ -51,19 +63,19 @@ export function Shell({ origin, children }: { origin: string; children: React.Re
       <header className="topbar">
         <a className="topbar__logo" href="/">{logo} Пшик</a><span className="spacer" />
         {isPending ? <Skeleton className="h-9 w-20" /> : me ? <>
-          <a className="btn-icon bell" href={"/inbox"} aria-label="Уведомления"><Bell className="icon" /></a>
+          {!wallet && <a className="btn-icon bell" href={"/inbox"} aria-label="Уведомления"><Bell className="icon" /></a>}
           <Link href="/profile" aria-label="Профиль">{avatar}</Link>
         </> : <Button asChild size="sm"><Link href="/login">Войти</Link></Button>}
       </header>
       <main id="app" tabIndex={-1}>{children}</main>
       <footer className="site-foot"><div className="container small muted">
         «Пшик» · учебная сеть ИРИТ–РТФ УрФУ · листики не имеют денежной стоимости ·{" "}
-        <a href={"/about"}>Как устроена сеть</a> · <a href={origin + "/admin/"}>Вход для администратора</a>
+        <a href={"/about"}>Как устроена сеть</a>
       </div></footer>
     </div>
     {["/", "/wallet", "/profile"].includes(pathname) && <ArbiterButton key={pathname} />}
     <nav className="tabbar" aria-label="Основные разделы">
-      {links.map(({ path, label, Icon }) => <Link prefetch={false} key={path} className={active === path ? "tab-item tab-item--active" : "tab-item"} href={destination(path)}>
+      {tabs.map(({ path, label, Icon }) => <Link prefetch={false} key={path} className={active === path ? "tab-item tab-item--active" : "tab-item"} href={destination(path)}>
         <Icon className="icon" /><span>{label}</span></Link>)}
     </nav>
   </div>;

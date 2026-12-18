@@ -75,7 +75,7 @@ def run():
     if not marker.exists() or marker.read_bytes() != reqs:
         subprocess.run([str(py), "-m", "pip", "install", "-r", "requirements.txt"], cwd=ROOT, check=True)
         marker.write_bytes(reqs)
-    subprocess.run([node, "scripts/build.mjs"], cwd=SITE, check=True)
+    subprocess.run([node, "scripts/compile.mjs"], cwd=SITE, check=True)
     def scoped(*allowed):
         hidden = {"PSH_ARBITER_TOKEN", "HACK_COIN_API_TOKEN", "HACK_COIN_DEMO_ADMIN_TOKEN", "TELEGRAM_BOT_TOKEN", "GIGACHAT_CREDENTIALS", "LOCAL_LLM_API_KEY", "CLOUDRU_API_KEY"}
         return {k:v for k,v in env.items() if k not in hidden or k in allowed}

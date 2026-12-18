@@ -1,3 +1,4 @@
+import { compile } from '../scripts/compile.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -37,7 +38,15 @@ test('администратор, магазин, запись на меропр
     return value;
   }
   const api = (client, path, ...args) => request(client, '/api/v1' + path, ...args);
-  const rpc = async (client, method, ...args) => (await request(client, '/api', 'POST', { method, args })).result;
+  const signing = client => api(client, '/student/wallet/signing');
+  const snapshotFor = async client => {
+    const wallet = await api(client, '/student/wallet');
+    const { stats } = await api(admin, '/admin/network');
+    const { items } = await api(client, '/student/transactions');
+    return { ...await signing(client), me: { balance: wallet.available }, stats, history: items };
+  };
+  assert.equal((await request(anonymous, '/health')).status, 'ok');
+  for (const path of ['/', '/admin/', '/index.html', '/contract.json']) await request(anonymous, path, 'GET', undefined, 404);
   const { paths } = await request(anonymous, '/docs/json');
   assert.ok(paths['/api/v1/student/orders/{id}/payment'].post);
   assert.ok(paths['/api/v1/admin/events/{id}'].put);
@@ -47,7 +56,7 @@ test('администратор, магазин, запись на меропр
   await api(anonymous, '/admin/events', 'GET', undefined, 401);
   await api(anonymous, '/admin/transactions', 'GET', undefined, 401);
   await api(anonymous, '/admin/network/blocks', 'GET', undefined, 401);
-  await request(anonymous, '/api', 'POST', { method: 'explorer', args: [] }, 403);
+  await request(anonymous, '/api', 'POST', { method: 'explorer', args: [] }, 404);
   const primaryAdmin = await api(admin, '/admin/auth/login', 'POST', { login: adminLogin, password: adminPassword });
   assert.match(admin.cookie, /^pshik_admin=/);
   await api(admin, '/student/cart', 'GET', undefined, 401);
@@ -88,8 +97,8 @@ test('администратор, магазин, запись на меропр
 
   async function makeStudent(client) {
     const wallet = Wallet.createRandom();
-    const { message } = await rpc(client, 'challenge', wallet.address);
-    await rpc(client, 'join', {
+    const { message } = await api(client, '/auth/challenge', 'POST', {address: wallet.address});
+    await api(client, '/auth/register', 'POST', {
       login: 'student-' + randomUUID(), proof: hexlify(randomBytes(32)).slice(2), name: 'Студент', group: 'РИ-123456',
       keystore: await wallet.encrypt('test-keystore-password'), address: wallet.address, signature: await wallet.signMessage(message),
     });
@@ -97,20 +106,20 @@ test('администратор, магазин, запись на меропр
   }
   const wallet = await makeStudent(student);
   const otherWallet = await makeStudent(other);
-  const snapshot = await rpc(student, 'snapshot', wallet.address);
+  const snapshot = await snapshotFor(student);
   await api(student, '/admin/products', 'POST', productInput, 401);
   await api(student, '/admin/transactions', 'GET', undefined, 401);
   await api(student, '/admin/network/blocks', 'GET', undefined, 401);
-  await request(student, '/api', 'POST', { method: 'explorer', args: [] }, 403);
+  await request(student, '/api', 'POST', { method: 'explorer', args: [] }, 404);
   await api(student, '/student/cart/' + product.id, 'PUT', { quantity: 2 });
   await api(student, '/student/cart/' + second.id, 'PUT', { quantity: 1 });
   assert.equal((await api(other, '/student/cart')).items.length, 0);
   const quote = await api(student, '/student/cart/checkout', 'POST', { checkout_id: randomUUID() });
   assert.equal(Number(quote.total_psh), 17);
   await api(other, '/student/orders/' + quote.id, 'GET', undefined, 404);
-  const artifact = await request(anonymous, '/contract.json');
+  const artifact = await compile();
   const contract = new Interface(artifact.abi);
-  const nonce = await rpc(student, 'nonce', wallet.address);
+  const nonce = (await signing(student)).nonce;
   const sign = (args) => wallet.signTransaction({
     to: snapshot.contract, chainId: snapshot.chainId, nonce, type: 0, gasLimit: 3000000, gasPrice: 0,
     data: contract.encodeFunctionData('transfer', args),
@@ -123,7 +132,7 @@ test('администратор, магазин, запись на меропр
   assert.equal(order.status, 'paid');
   const replay = await api(student, '/student/orders/' + quote.id + '/payment', 'POST', { raw_transaction: raw });
   assert.equal(replay.payment_tx_hash, order.payment_tx_hash);
-  const afterPurchase = await rpc(student, 'snapshot', wallet.address);
+  const afterPurchase = await snapshotFor(student);
   assert.equal(afterPurchase.me.balance, snapshot.me.balance - 17);
   assert.equal(afterPurchase.stats.supply, snapshot.stats.supply);
   assert.equal(afterPurchase.stats.audit, true);
@@ -136,7 +145,9 @@ test('администратор, магазин, запись на меропр
   const personal = afterPurchase.history.find((entry) => entry.tx === order.payment_tx_hash);
   assert.equal(personal.kind, 'order-payment');
   assert.equal(personal.orderId, order.id);
-  assert.equal((await rpc(other, 'snapshot', wallet.address)).history.length, 0);
+  // The other student has their own registration grant in demo mode.
+  assert.ok(!(await snapshotFor(other)).history.some(entry => entry.tx === order.payment_tx_hash));
+  await api(other, '/student/transactions/' + encodeURIComponent(personal.id), 'GET', undefined, 404);
   const block = await api(admin, `/admin/network/blocks?before=${details.payment_receipt.block}&limit=1`);
   assert.ok(block.blocks[0].txs.some((transaction) => transaction.hash === order.payment_tx_hash && transaction.method === 'transfer'));
   const journal = await api(admin, '/admin/transactions');
@@ -173,12 +184,12 @@ test('администратор, магазин, запись на меропр
     ends_at: new Date((start + 3 * 3600) * 1000).toISOString(),
     roles: [{ name: 'Участник', rate_psh: 10, seats: 1 }],
   };
-  const before = await rpc(student, 'snapshot', wallet.address);
+  const before = await snapshotFor(student);
   const funded = await api(admin, '/admin/events', 'POST', paidInput, 201);
   assert.ok(Number.isInteger(funded.chain_program_id));
   assert.match(funded.publication_tx_hash, /^0x[0-9a-f]{64}$/);
   assert.ok(funded.budget_psh > 0);
-  assert.equal((await rpc(student, 'snapshot', wallet.address)).stats.treasury, before.stats.treasury - funded.budget_psh);
+  assert.equal((await snapshotFor(student)).stats.treasury, before.stats.treasury - funded.budget_psh);
   const publicEvent = await api(anonymous, '/events/' + funded.id);
   assert.equal(publicEvent.program_budget.remaining, funded.budget_psh);
   assert.equal(publicEvent.roles[0].available, 1);
@@ -186,7 +197,7 @@ test('администратор, магазин, запись на меропр
   const eventPath = '/student/events/' + funded.id;
   const adminEvent = '/admin/events/' + funded.id;
   const signEnrollment = async (client, signer) => signer.signTransaction({
-    to: snapshot.contract, chainId: snapshot.chainId, nonce: await rpc(client, 'nonce', signer.address),
+    to: snapshot.contract, chainId: snapshot.chainId, nonce: (await signing(client)).nonce,
     type: 0, gasLimit: 3000000, gasPrice: 0, data: contract.encodeFunctionData('enroll', [funded.chain_program_id, 1]),
   });
   const signedEnrollment = await signEnrollment(student, wallet);
@@ -209,7 +220,10 @@ test('администратор, магазин, запись на меропр
   await api(admin, adminEvent, 'PUT', { ...paidInput, budget_psh: funded.budget_psh,
     roles: [{ name: 'Участник', rate_psh: 11, seats: 1 }] }, 409);
   await api(admin, adminEvent, 'PUT', { ...paidInput, budget_psh: funded.budget_psh, status: 'closed' });
-  await assert.rejects(rpc(other, 'submit', await signEnrollment(other, otherWallet)), /Запись на мероприятие закрыта/);
+  const denied = await api(other, eventPath + '/enrollment', 'PUT', {
+    role: 1, raw_transaction: await signEnrollment(other, otherWallet),
+  }, 409);
+  assert.equal(denied.code, 'enrollment_closed');
   await api(student, adminEvent + '/reports/confirm', 'POST', { key: report.key }, 401);
   await api(admin, adminEvent + '/reports/pay', 'POST', { key: report.key }, 409);
   const globalReport = async () => (await api(admin, '/admin/attendance')).find((entry) => entry.key === report.key);
@@ -294,12 +308,12 @@ test('администратор, магазин, запись на меропр
   assert.equal(payout.status, 'approved');
   assert.equal(payout.amount, 5);
   assert.equal((await api(admin, adminEvent + '/reports/pay', 'POST', { key: report.key })).tx, payout.tx);
-  assert.equal((await rpc(student, 'snapshot', wallet.address)).me.balance, before.me.balance + 5);
+  assert.equal((await snapshotFor(student)).me.balance, before.me.balance + 5);
   detail = await api(admin, adminEvent);
   assert.equal(detail.program_budget.remaining, funded.budget_psh - 5);
   assert.equal(detail.reports[0].status, 'paid');
   await api(admin, adminEvent, 'DELETE', undefined, 204);
-  assert.equal((await rpc(student, 'snapshot', wallet.address)).stats.treasury, before.stats.treasury - 5);
+  assert.equal((await snapshotFor(student)).stats.treasury, before.stats.treasury - 5);
 
   const free = await api(admin, '/admin/events', 'POST', { ...paidInput, title: 'Бесплатное мероприятие',
     roles: [{ name: 'Участник', rate_psh: 0, seats: 1 }] }, 201);

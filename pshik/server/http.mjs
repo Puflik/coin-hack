@@ -1,8 +1,5 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Type } from '@sinclair/typebox';
-import { Value } from '@sinclair/typebox/value';
 import { ethers } from 'ethers';
 import Fastify from 'fastify';
 import swagger from '@fastify/swagger';
@@ -14,44 +11,21 @@ import { managementRoutes } from './management-http.mjs';
 
 const JsonObject = Type.Record(Type.String(), Type.Unknown());
 const Address = Type.String({ pattern: '^0x[0-9a-fA-F]{40}$' });
-const Hash = Type.String({ pattern: '^[a-f0-9]{64}$' });
 const Integer = Type.Integer();
 const Text = Type.String();
-const Args = Type.Array(Type.Unknown());
-const BrowserCall = Type.Object({ method: Type.String({ minLength: 1 }), args: Args });
 const PrivateChat = { telegram_user_id: Type.Integer({ minimum: 1 }), chat_id: Type.Integer({ minimum: 1 }) };
 const TelegramQuery = Type.Object({ telegram_user_id: Type.Optional(Text), limit: Type.Optional(Text) });
 const CaseParams = Type.Object({ id: Type.String({ pattern: '^[\\w.-]+$' }) });
 
-const browserArgs = new Map([
-  ['challenge', Type.Tuple([Address])],
-  ['account', Type.Tuple([Type.Object({ login: Text, proof: Hash })])],
-  ['join', Type.Tuple([Type.Object({ address: Address, signature: Text, login: Type.Optional(Text), proof: Type.Optional(Hash),
-    keystore: Type.Optional(Text), name: Type.Optional(Text), group: Type.Optional(Text) })])],
-  ['nonce', Type.Tuple([Address])],
-  ['submit', Type.Tuple([Text])],
-  ['reportMessage', Type.Tuple([Address, Integer, Type.Array(Type.Tuple([Integer, Integer]))])],
-  ['report', Type.Tuple([Type.Object({ address: Address, program: Integer, message: Text, signature: Text,
-    intervals: Type.Array(Type.Tuple([Integer, Integer])) })])],
-  ['appeal', Type.Tuple([Type.Object({ address: Address, text: Text, requestId: Type.Optional(Text),
-    topic: Type.Optional(Text), ref: Type.Optional(Text), program: Type.Optional(Type.Union([Integer, Type.Null()])) })])],
-]);
-
-const types = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml',
-  '.woff2': 'font/woff2',
-};
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const readCookie = (req) => /(?:^|; *)pshik_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
 const reject = (message, status = 422) => fail(status, 'request_rejected', message);
-const publicCalls = new Set(['challenge', 'status', 'nonce', 'reportMessage']);
 const loginName = (value) => {
   if (typeof value !== 'string' || !/^[a-z0-9_.-]{3,48}$/i.test(value)) reject('Логин должен содержать 3–48 латинских букв, цифр или знаков . _ -');
   return value.toLowerCase();
 };
 
-export async function buildHttp({ ledger, repo, data, payments, events, net, core, root, origin, listenHost, port, logger = false }) {
+export async function buildHttp({ ledger, repo, data, payments, events, net, core, origin, listenHost, port, logger = false }) {
   const app = Fastify({ logger, exposeHeadRoutes: false, ajv: { customOptions: { coerceTypes: false, removeAdditional: false } } });
   const api = createApi({ repo, net, core, ledger, data });
   const cookieFlags = 'Path=/; HttpOnly; SameSite=Strict' + (origin.startsWith('https:') ? '; Secure' : '');
@@ -69,14 +43,24 @@ export async function buildHttp({ ledger, repo, data, payments, events, net, cor
         securitySchemes: {
           bearerAuth: { type: 'http', scheme: 'bearer' },
           studentCookie: { type: 'apiKey', in: 'cookie', name: 'pshik_session', description: 'Войдите на сайте в этой вкладке или в том же браузере.' },
-          adminCookie: { type: 'apiKey', in: 'cookie', name: 'pshik_admin', description: 'Откройте сессию через /admin/ или POST /api/v1/admin/auth/login.' },
+          adminCookie: { type: 'apiKey', in: 'cookie', name: 'pshik_admin', description: 'Откройте сессию через POST /api/v1/admin/auth/login.' },
         },
       },
     },
   });
   await app.register(swaggerUi, { routePrefix: '/docs', staticCSP: true });
   managementRoutes(app, { call, data, repo, net, core, payments, events, enqueue, origin, publicHostAllowed, readCookie });
-  app.get('/admin', { schema: { hide: true } }, (_req, reply) => reply.redirect('/admin/'));
+  app.get('/health', { schema: { summary: 'Готовность PostgreSQL и Ganache' } }, async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    try {
+      const [ready, chain] = await Promise.all([repo.getSetting('chain_ready'), net.status()]);
+      if (!ready) return reply.code(503).send({ status: 'initializing' });
+      return { status: 'ok', chainId: chain.chainId, block: chain.block };
+    } catch (error) {
+      req.log.error({ code: error.code }, 'Health check failed');
+      return reply.code(503).send({ status: 'unavailable' });
+    }
+  });
 
   async function grant(req, reply, address) {
     const token = randomBytes(32).toString('hex');
@@ -90,8 +74,6 @@ export async function buildHttp({ ledger, repo, data, payments, events, net, cor
   async function call(req, reply, method, args) {
     const [p] = args;
     const owner = await repo.sessionOwner(readCookie(req));
-    if (method === 'init') return net.status();
-    if (method === 'snapshot') return net.snapshot(owner && p && ethers.getAddress(p) === owner ? p : null);
     if (method === 'logout') {
       await repo.deleteSession(readCookie(req));
       reply.header('set-cookie', `pshik_session=; ${cookieFlags}; Max-Age=0`);
@@ -124,49 +106,22 @@ export async function buildHttp({ ledger, repo, data, payments, events, net, cor
       await grant(req, reply, address);
       return result;
     }
-    if (method === 'operator' || method === 'operatorView') {
-      if (!owner || !await core.admin(owner)) reject('Требуется аккаунт администратора');
-      if (method === 'operator' && ['settle','resolveAppeal','grant','reject'].includes(args[0]))
-        reject('Используйте табели и заявки эмитента в админке');
-      if (method === 'operator' && args[0] === 'closeProgram') await events.guardLegacyClose(args[1]?.id);
-      if (method === 'operatorView') return { ...(await net.operatorView()), cases: await core.adminCall(owner, 'list') };
-      return net[method](...args);
-    }
-    if (publicCalls.has(method)) return net[method](...args);
+    if (method === 'challenge') return net.challenge(p);
     if (!owner) reject('Войдите в кошелёк');
     if (method === 'telegramLink') reject('Создание новых привязок Telegram пока недоступно');
-    if (method === 'caseAdmin') return core.adminCall(owner, ...args);
     if (method === 'submit') {
       const tx = ethers.Transaction.from(p);
       if (tx.from !== owner) reject('Подпись другого кошелька');
       await events.guardStudentTransaction(tx);
       return net.broadcast(p);
     }
-    if (method === 'appeals') return repo.listCases({ wallet: owner });
-    if (method === 'report' || method === 'appeal') {
+    if (method === 'appeal') {
       if (ethers.getAddress(p.address) !== owner) reject('Нужен собственный кошелёк');
-      if (method === 'report') return net.report(p);
       const result = await core.postReport(owner, p.text, p.requestId || randomBytes(16).toString('hex'), 'site', p.topic || 'other', p.ref || '', p.program, undefined, p.confirmedMissing === true);
       return result.c;
     }
     reject('Метод недоступен');
   }
-
-  async function browserHeaders(req, reply) {
-    reply.header('cache-control', 'no-store');
-    if (!publicHostAllowed(req) || req.headers.origin !== origin || req.headers['content-type'] !== 'application/json') reply.code(403).send();
-  }
-
-  app.post('/api', { bodyLimit: 100000, onRequest: browserHeaders, schema: {
-    summary: 'Вызов учебного узла из студенческого сайта', tags: ['Студенческий сайт'], body: BrowserCall,
-  } }, async (req, reply) => {
-    const { method, args } = req.body;
-    if (method === 'explorer') return reply.code(403).send({ error: 'Обозреватель доступен в кабинете администратора' });
-    const shape = browserArgs.get(method);
-    if (shape && !Value.Check(shape, args)) reject(method === 'account' ? 'Неверный логин или пароль' : 'Проверьте параметры запроса');
-    const result = await enqueue(() => call(req, reply, method, args));
-    return { result };
-  });
 
   async function restHeaders(req, reply) {
     reply.header('cache-control', 'no-store');
@@ -297,16 +252,11 @@ export async function buildHttp({ ledger, repo, data, payments, events, net, cor
   app.setNotFoundHandler(async (req, reply) => {
     if (!publicHostAllowed(req)) return reply.code(403).send();
     const url = new URL(req.url, origin);
-    if (url.pathname === '/api') return reply.code(403).send();
     if (url.pathname.startsWith('/api/v1/')) {
       if (req.headers.origin) return reply.code(403).send({ code: 'forbidden' });
       return rest(req, reply);
     }
-    const staticPath = url.pathname === '/' ? '/index.html' : url.pathname === '/admin/' ? '/admin/index.html' : url.pathname;
-    const file = path.resolve(root, '.' + decodeURIComponent(staticPath));
-    const relative = path.relative(root, file);
-    if (req.method !== 'GET' || relative.startsWith('..') || path.isAbsolute(relative) || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return reply.code(404).send();
-    return reply.type(types[path.extname(file)] || 'application/octet-stream').send(fs.createReadStream(file));
+    return reply.code(404).send({ code: 'not_found' });
   });
 
   return { app, enqueue, drain: () => queue };

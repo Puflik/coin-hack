@@ -57,7 +57,7 @@ for (const {authorized,expanded,venueGrant} of modes) test(expanded
   Object.assign(process.env,env);
   const ledger=agentLedger(net,provider);
   const core=integration({repo,net,seed,env,ledger,provider,data});
-  http=await buildHttp({repo,net,core,ledger,data,port:4184,listenHost:'0.0.0.0',root:'dist',origin:'http://127.0.0.1:4184'});
+  http=await buildHttp({repo,net,core,ledger,data,port:4184,listenHost:'0.0.0.0',origin:'http://127.0.0.1:4184'});
   await http.app.ready();
   async function rest(route,body,expected=200) {
     const response=await http.app.inject({method:body?'POST':'GET',url:'/api/v1/'+route,

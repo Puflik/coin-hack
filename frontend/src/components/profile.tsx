@@ -3,16 +3,17 @@
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
-import { Bell, Box, ChevronRight, FileText, Info, KeyRound, Shield } from "lucide-react";
-import { useSession } from "@/hooks/use-legacy-base";
+import { Bell, Box, ChevronRight, FileText, Info, LogOut, Shield } from "lucide-react";
+import { useSession } from "@/hooks/use-session";
 import { short, walletApi } from "@/lib/student-wallet";
-import { lock, signUnlink } from "@/lib/wallet";
+import { forget, lock, signUnlink } from "@/lib/wallet";
+import { logout } from "@/lib/auth";
+import { useState } from "react";
 import { request } from "@/lib/api";
 import { Confirm, Login, Notice } from "./campus";
 import { Copy, Row } from "./wallet/common";
 
 const menu = [
-  { href: "/keys", label: "Ключ кошелька и выход", Icon: KeyRound },
   { href: "/orders", label: "Мои заказы", Icon: Box },
   { href: "/wallet/history", label: "История операций", Icon: FileText },
   { href: "/inbox", label: "Уведомления", Icon: Bell },
@@ -25,6 +26,8 @@ const telegram = z.discriminatedUnion("linked", [z.object({ linked: z.literal(fa
   z.object({ linked: z.literal(true), suffix: z.string(), message: z.string() })]);
 
 export function Profile({ origin }: { origin: string }) {
+  const [leaving,setLeaving] = useState(false);
+  const [failure,setFailure] = useState<unknown>();
   const session = useSession();
   const me = session.data;
   const cache = useQueryClient();
@@ -77,6 +80,17 @@ export function Profile({ origin }: { origin: string }) {
         </> : tg ? <a href="/telegram/login" className="btn btn--soft">Подключить Telegram</a> : status.isPending ? "Проверяем Telegram…" :
           <Notice error={status.error} retry={status.refetch} />}
       </div>
+      <button className="btn btn--soft mt-4" disabled={leaving} onClick={async () => {
+        setLeaving(true);
+        try {
+          await logout();
+          if (me.login) forget(me.address);
+          else lock();
+          cache.clear();
+          location.replace("/");
+        } catch (error) { setFailure(error); setLeaving(false); }
+      }}><LogOut size={18} /> Выйти из аккаунта</button>
+      <Notice error={failure} />
     </>}
   </div></div>;
 }

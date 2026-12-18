@@ -523,16 +523,20 @@ function create(o) {
   }
 
 
-  async function build(me, block) {
-    const tag = hex(block);
-    const b = await rpc('eth_getBlockByNumber', [tag, false]);
-    const names = await labels();
+  async function economyStats(tag) {
     const stat = async (fn) => N(await one(fn, [], tag));
-    const stats = {
+    return {
       supply: await stat('supply'), treasury: await stat('treasury'), fund: await stat('fund'),
       reserved: await stat('reserved'), circulating: await stat('circulating'),
       discountBudget: await stat('discountBudget'), audit: await one('audit', [], tag),
     };
+  }
+
+  async function build(me, block) {
+    const tag = hex(block);
+    const b = await rpc('eth_getBlockByNumber', [tag, false]);
+    const names = await labels();
+    const stats = await economyStats(tag);
     const programsRaw = (await read('allPrograms', [], tag))[0];
     const itemsRaw = (await read('allItems', [], tag))[0];
     const ordersRaw = (await read('allOrders', [], tag))[0];
@@ -661,7 +665,7 @@ function create(o) {
       members.push({ address: a, name: names.get(lower(a)) || shortAddr(a), active: await one('active', [a]), balance: N(await one('balance', [a])), held: N(await one('holdOf', [a])), joined: (await one('memberId', [a])) !== ZERO });
     }
     const partnerBalance = N(await one('balance', [partner.address]));
-    return { reports, orders, proposals, members, partnerBalance, appeals: await appeals(), time: await chainNow() };
+    return { stats: await economyStats('latest'), reports, orders, proposals, members, partnerBalance, appeals: await appeals(), time: await chainNow() };
   }
 
   async function operator(action, p) {

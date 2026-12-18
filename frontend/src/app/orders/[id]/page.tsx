@@ -2,7 +2,7 @@
 
 import { useParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { useSession } from "@/hooks/use-legacy-base";
+import { useSession } from "@/hooks/use-session";
 import { Page, Login, Notice } from "@/components/campus";
 import { OrderCard } from "@/components/order";
 import { shop } from "@/lib/campus";

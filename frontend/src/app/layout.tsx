@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Providers } from "./providers";
 import { Shell } from "@/components/shell";
-import { legacyOrigin } from "@/lib/server-config";
 import "./globals.css";
 
 export const dynamic = "force-dynamic";
@@ -20,7 +19,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     </head>
     <body>
       <a className="skip-link" href="#app">Перейти к содержимому</a>
-      <Providers><Shell origin={legacyOrigin}>{children}</Shell></Providers>
+      <Providers><Shell>{children}</Shell></Providers>
     </body>
   </html>;
 }

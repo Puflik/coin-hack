@@ -35,7 +35,7 @@ export async function restore(keystore: string, password: string): Promise<Prepa
     if (getAddress(json.address) !== signer.address) throw new Error();
     return { keystore, signer };
   } catch {
-    throw new Error("Проверьте файл ключа и пароль.");
+    throw new Error("Проверьте пароль кошелька.");
   }
 }
 
@@ -48,7 +48,7 @@ export function stored(address: string) {
 }
 
 export function save({ signer, keystore }: Prepared, profile: { name: string; group: string }) {
-  // Те же имена, что в старом клиенте, открытом через /legacy.
+  // Сохраняем совместимость с ранее созданными кошельками.
   localStorage.setItem("pshik-keystore", keystore);
   localStorage.setItem("pshik-address", signer.address);
   localStorage.setItem("pshik-profile", JSON.stringify({ name: profile.name, group: profile.group }));

@@ -7,7 +7,7 @@ import { ArrowLeft, ChevronRight, Lock } from "lucide-react";
 import { getAddress, isAddress } from "ethers";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Back, Row, State, useStudent } from "@/components/wallet/common";
-import { useDeviceAddress } from "@/hooks/use-legacy-base";
+import { useDeviceAddress } from "@/hooks/use-session";
 import { Button } from "@/components/ui/button";
 import { unlocked, unlock } from "@/lib/wallet";
 import { walletApi, money, short, type Balance, type PreparedTransfer } from "@/lib/student-wallet";
@@ -118,7 +118,7 @@ function Transfer({ wallet }: { wallet: Balance }) {
     <Button asChild className="btn--block mt-4"><Link href="/wallet/history">Открыть историю</Link></Button>
   </>;
   if (!pending && (!device || getAddress(device) !== own)) return <>
-    <h2>Нужен ключ кошелька</h2><p className="mt-2">Войдите на этом сайте по логину или восстановите ключ из файла.</p>
+    <h2>Нужен ключ кошелька</h2><p className="mt-2">Войдите на этом сайте по логину.</p>
     <Button asChild className="mt-4"><Link href="/login">Войти</Link></Button>
     <Link className="btn btn--soft mt-4" href="/join">Восстановить</Link>
   </>;

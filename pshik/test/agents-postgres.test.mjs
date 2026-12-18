@@ -54,7 +54,7 @@ test('Fastify + PostgreSQL: verified receipts, reviewer isolation, MCP roles and
   const ledger=agentLedger(net,provider);
   const core=integration({repo,net,seed,env,ledger,data});
   const start=async()=>{
-    http=await buildHttp({repo,net,core,ledger,data,port:4184,listenHost:'0.0.0.0',root:'dist',origin:'http://127.0.0.1:4184'});
+    http=await buildHttp({repo,net,core,ledger,data,port:4184,listenHost:'0.0.0.0',origin:'http://127.0.0.1:4184'});
     await http.app.ready();
   };
   await start();

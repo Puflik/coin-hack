@@ -1,14 +1,13 @@
 import {corrections} from '../../pshik/scripts/agents/participation-journal.mjs';
 import {cases as original,fresh,participants,log} from './cases.mjs';
 import {createRequire} from 'node:module';
-import {fileURLToPath} from 'node:url';
 import {isReceiptClaim,disputeQuestion} from '../../pshik/scripts/agents/intent.mjs';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 
-import network from '../../pshik/web/js/network.js';
-import attendance from '../../pshik/web/js/attendance.js';
-import seed from '../../pshik/web/js/seed.js';
+import network from '../../pshik/scripts/network.cjs';
+import attendance from '../../pshik/scripts/attendance.cjs';
+import seed from '../../pshik/scripts/demo-seed.cjs';
 import { compile } from '../../pshik/scripts/compile.mjs';
 import { integration } from '../../pshik/scripts/integration.mjs';
 
@@ -64,7 +63,7 @@ async function batch(group) {
     Object.assign(process.env,env);
     const ledger=agentLedger(net,provider);
     const core=integration({repo,net,seed,env,ledger,provider,data});
-    http=await buildHttp({repo,net,core,ledger,data,port:4184,listenHost:'0.0.0.0',root:fileURLToPath(new URL('../../pshik/dist',import.meta.url)),origin:'http://127.0.0.1:4184'});
+    http=await buildHttp({repo,net,core,ledger,data,port:4184,listenHost:'0.0.0.0',origin:'http://127.0.0.1:4184'});
     await http.app.ready();
     async function rest(route,body,expected=200) {
       const response=await http.app.inject({method:body?'POST':'GET',url:'/api/v1/'+route,

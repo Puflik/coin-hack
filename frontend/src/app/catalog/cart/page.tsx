@@ -8,7 +8,7 @@ import { z } from "zod";
 import { ApiError } from "@/lib/api";
 import { shop, type Quote } from "@/lib/campus";
 import { money } from "@/lib/student-wallet";
-import { useSession } from "@/hooks/use-legacy-base";
+import { useSession } from "@/hooks/use-session";
 import { Page, Login, Notice, Confirm } from "@/components/campus";
 import { Items } from "@/components/order";
 import { Button } from "@/components/ui/button";

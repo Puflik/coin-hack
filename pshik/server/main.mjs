@@ -21,8 +21,6 @@ const envFile = fileURLToPath(new URL('../.env', import.meta.url));
 if (fs.existsSync(envFile)) loadEnvFile(envFile);
 
 const require = createRequire(import.meta.url);
-const root = fileURLToPath(new URL('../dist/', import.meta.url));
-if (!fs.existsSync(path.join(root, 'index.html'))) throw Error('Сначала выполните pnpm build');
 const data = path.resolve(process.env.PSH_LOCAL_DATA || path.join(process.env.LOCALAPPDATA || os.homedir(), 'PshikLocalV2'));
 const port = Number(process.env.PORT || 4184);
 const origin = process.env.PSH_PUBLIC_ORIGIN || 'http://127.0.0.1:' + port;
@@ -35,7 +33,8 @@ const db = await connectDb();
 const { repo } = db;
 const management = managementDb(db.pool);
 let provider;
-let server;
+let server, net, core;
+export { server, net, core, repo };
 
 try {
   await bootstrapConfiguredAdmin(management);
@@ -70,7 +69,7 @@ try {
     chain: { chainId: 734903, networkId: 734903, hardfork: 'berlin', time: new Date(config.time) },
     miner: { defaultGasPrice: 0, timestampIncrement: 1 },
   });
-  const net = require('../scripts/network.cjs').create({
+  net = require('../scripts/network.cjs').create({
     ethers, artifact, store: repo.store, origin, mnemonic: config.mnemonic, seed,
     legacyCatalog: legacyCatalog ? require('../scripts/demo-seed.cjs') : undefined,
     attendance, managedPrograms: async () => (await management.listEventPrograms()).map((event) => programDefinition(event, attendance)),
@@ -85,10 +84,10 @@ try {
   await repo.setSetting('network_mode', mode);
   if (!initialized) await repo.setSetting('chain_ready', true);
   const ledger = agentLedger(net, provider);
-  const core = integration({ repo, net, seed, ledger, provider, data:management });
+  core = integration({ repo, net, seed, ledger, provider, data:management });
   const payments = shopPayments(management, net);
   const events = managedEvents({ data: management, repo, net, core, attendance, seedCount: seed.programs.length });
-  server = await buildHttp({ ledger, repo, data: management, payments, events, net, core, root, origin, listenHost, port,
+  server = await buildHttp({ ledger, repo, data: management, payments, events, net, core, origin, listenHost, port,
     logger: { level: process.env.LOG_LEVEL || 'warn' } });
   await server.app.listen({ port, host: listenHost });
 

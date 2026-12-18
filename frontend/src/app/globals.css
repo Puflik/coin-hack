@@ -79,3 +79,19 @@
   .arbiter-fab { bottom: calc(var(--tabbar-h) + 14px + env(safe-area-inset-bottom)); right: 16px; }
   .arbiter-panel { bottom: calc(12px + env(safe-area-inset-bottom)); right: 12px; }
 }
+
+.app .tabbar { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); }
+.page--wallet button.breadcrumb { background: transparent; border: 0; color: inherit; cursor: pointer; }
+.page-head:has(.shop-actions) { flex-wrap: wrap; }
+.page-head .shop-actions { margin-inline-start: auto; justify-content: flex-end; }
+.event-actions { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,115px),1fr)); gap: 8px; }
+.event-actions .btn { width: 100%; min-height: 40px; padding-inline: 8px; }
+.app .notif-row { grid-template-columns: 28px minmax(0,1fr) max-content; align-items: start; overflow-wrap: anywhere; }
+.notif-row > .micro { white-space: nowrap; }
+.shift-time { display:grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin-top: 8px; }
+.shift-time .field { margin: 0; min-width: 0; }
+.shift-time input { min-width: 0; width: 100%; font-size: 17px; }
+@media (max-width: 640px) {
+  .app .notif-row { grid-template-columns: 24px minmax(0,1fr); row-gap: 4px; }
+  .notif-row > .micro { grid-column: 2; white-space: normal; }
+}

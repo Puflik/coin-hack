@@ -3,7 +3,7 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
-import { useSession } from "@/hooks/use-legacy-base";
+import { useSession } from "@/hooks/use-session";
 import { ApiError } from "@/lib/api";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";

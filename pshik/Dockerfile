@@ -16,8 +16,7 @@ RUN if [ -f server/package-lock.json ]; then \
 COPY contracts/ contracts/
 COPY scripts/ scripts/
 COPY server/ server/
-COPY web/ web/
-RUN node scripts/build.mjs \
+RUN node scripts/compile.mjs \
     && install -d -m 0700 -o node -g node /var/lib/pshik
 
 USER node

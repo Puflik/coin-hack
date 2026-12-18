@@ -20,7 +20,7 @@ test('два аккаунта, перевод, арбитраж и сверка 
   const botKey=hexlify(randomBytes(32)), reviewKey=process.env.PSH_TEST_ARBITER_TOKEN || hexlify(randomBytes(32));
   let child;
   async function start(){
-    child=fork('scripts/local.mjs',{silent:true,env:{...process.env,PORT:String(port),PSH_PUBLIC_ORIGIN:origin,PSH_LOCAL_DATA:dir,DATABASE_URL:database,
+    child=fork('test/local-node.mjs',{silent:true,env:{...process.env,PORT:String(port),PSH_PUBLIC_ORIGIN:origin,PSH_LOCAL_DATA:dir,DATABASE_URL:database,
       // This fixture intentionally exercises the three-tool legacy client.
       PSH_ARBITER_MCP_TOKEN:'',PSH_REVIEW_MODE:'',PSH_DB_SCHEMA:schema,PSH_DEMO_SEED:"1",HACK_COIN_API_TOKEN:botKey,PSH_ARBITER_TOKEN:reviewKey,PSH_ARBITER_URL:process.env.PSH_TEST_ARBITER_URL || ''}});
     await new Promise((ok,fail)=>{
@@ -37,13 +37,16 @@ test('два аккаунта, перевод, арбитраж и сверка 
     }
   });
   await start();
-  assert.equal((await fetch(origin)).status,200);
-  const api=async(user,method,...args)=>{
-    const res=await fetch(origin+'/api',{method:'POST',headers:{origin,'content-type':'application/json',cookie:user.cookie||''},body:JSON.stringify({method,args})});
-    const result=await res.json();if(!res.ok)throw Error(result.error);
-    if(res.headers.has('set-cookie'))user.cookie=res.headers.get('set-cookie').split(';')[0];
-    return result.result;
-  };
+  assert.equal((await fetch(origin+'/health')).status,200);
+  // The demo chain has fixtures without corresponding managed event IDs.
+  // Inspect them over the test process IPC channel, never a public endpoint.
+  async function fixture(user, method, ...args) {
+    const response = once(child, 'message');
+    child.send({ method, args, cookie: user.cookie });
+    const [result] = await response;
+    if (result.error) throw Error(result.error);
+    return result.value;
+  }
   async function student(user, path, body, expected = 200) {
     const response = await fetch(origin + '/api/v1/' + path, {
       method: body ? 'POST' : 'GET',
@@ -64,7 +67,7 @@ test('два аккаунта, перевод, арбитраж и сверка 
     return user;
   };
   const a=await make('alice'),b=await make('bob');
-  const snapshot=u=>api(u,'snapshot',u.wallet.address);
+  const snapshot=u=>fixture(u,'snapshot',u.wallet.address);
   const first=await snapshot(a),second=await snapshot(b);
   assert.ok(first.me.active && second.me.active);
   assert.equal(first.me.balance,164);
@@ -92,8 +95,8 @@ test('два аккаунта, перевод, арбитраж и сверка 
   assert.equal((await student(a, receiptPath)).delta, -7);
   await student(b, receiptPath, undefined, 404);
   assert.equal((await snapshot(b)).me.balance,second.me.balance+7);
-  assert.equal((await api(b,'snapshot',a.wallet.address)).me,null);
-  await assert.rejects(api(b,'operator','mint',{amount:100}));
+  assert.equal((await fixture(b,'snapshot',a.wallet.address)).me,null);
+  await student(b,'admin/network',undefined,401);
   // Use two independently authenticated wallets and the same HTTP interface as the bot.
   const rest=async(route,token,body,key)=>{
     const res=await fetch(origin+'/api/v1/'+route,{method:body?'POST':'GET',headers:{
@@ -104,7 +107,7 @@ test('два аккаунта, перевод, арбитраж и сверка 
   const id=101, ids={telegram_user_id:id,chat_id:id};
   const bal=()=>rest('wallet/balance?telegram_user_id='+id,botKey);
   assert.equal((await bal())[0],404);
-  await assert.rejects(api(a,'telegramLink'), /пока недоступно/);
+  assert.equal((await fetch(origin+'/api',{method:'POST'})).status,404);
   assert.equal((await rest('links',botKey,{...ids,code:'123456'}))[0],503);
   await db.repo.transaction((tx)=>tx.telegramLink(id,first.me.address));
   const {rows:[codeRow]}=await db.pool.query(`INSERT INTO telegram_link_codes
@@ -123,7 +126,7 @@ test('два аккаунта, перевод, арбитраж и сверка 
   assert.equal((await rest('wallet/balance?telegram_user_id=101',reviewKey))[0],401);
   const order={...ids,text:'Заказ не выдали',topic:'order',ref:'12'};
   assert.equal((await rest('reports',botKey,order,'tg:101:order'))[0],201);
-  const visibleOrder=(await api(a,'appeals'))[0];
+  const visibleOrder=(await student(a,'student/appeals'))[0];
   assert.deepEqual([visibleOrder.address,visibleOrder.topic,visibleOrder.ref,visibleOrder.text],
     [a.wallet.address,'order','12',order.text]);
   const telegramOrder=(await rest('reports?telegram_user_id=101',botKey))[1].items.find(item=>item.report_id===visibleOrder.id);
@@ -135,26 +138,25 @@ test('два аккаунта, перевод, арбитраж и сверка 
   assert.deepEqual(await rest('reports',botKey,body,'tg:101:1'),[200,receipt]);
   assert.equal((await rest('reports',botKey,{...body,text:'Другое'},'tg:101:1'))[0],409);
   assert.equal((await rest('arbiter/cases',reviewKey))[1].items.length,0);
-  assert.ok((await api(a,'appeals')).some(item=>item.id===receipt.report_id));
-  const webReport={address:a.wallet.address,topic:'reward',text:'Спор с сайта'};
-  await assert.rejects(api(a,'appeal',webReport), /Выберите мероприятие/);
-  const webCase=await api(a,'appeal',{...webReport,program:0});
+  assert.ok((await student(a,'student/appeals')).some(item=>item.id===receipt.report_id));
+  const webReport={topic:'reward',text:'Спор с сайта'};
+  assert.match((await student(a,'student/appeals',webReport,422)).message, /Выберите мероприятие/);
+  const webCase=await student(a,'student/appeals',{...webReport,program:0});
   assert.ok((await rest('reports?telegram_user_id=101',botKey))[1].items.some(item=>item.report_id===webCase.id));
-  await assert.rejects(api(a,'caseAdmin','list'));
+  await assert.rejects(fixture(a,'caseAdmin','list'));
   execFileSync(process.execPath,['scripts/admin.mjs','grant','bob'],{env:{...process.env,DATABASE_URL:database,PSH_DB_SCHEMA:schema}});
-  assert.ok((await api(b,'caseAdmin','list')).some(item=>item.id===receipt.report_id));
-  await api(a,'submit',await a.wallet.signTransaction({to:first.contract,chainId:first.chainId,type:0,gasPrice:0,gasLimit:3000000,
-    nonce:await api(a,'nonce',a.wallet.address),data:abi.encodeFunctionData('enroll',[0,1])}));
+  assert.ok((await fixture(b,'caseAdmin','list')).some(item=>item.id===receipt.report_id));
+  await fixture(a,'submit',await a.wallet.signTransaction({to:first.contract,chainId:first.chainId,type:0,gasPrice:0,gasLimit:3000000,
+    nonce:await fixture(a,'nonce',a.wallet.address),data:abi.encodeFunctionData('enroll',[0,1])}));
   const schedule=first.programs[0].sessions;
   const intervals=schedule.slice(0,2).map((s,i)=>[s.start,s.start+(i?120:90)*60]);
-  const message=await api(a,'reportMessage',a.wallet.address,0,intervals);
-  const report=await api(a,'report',{address:a.wallet.address,program:0,intervals,message,signature:await a.wallet.signMessage(message)});
-  await assert.rejects(api(b,'operator','settle',{key:report.key}));
-  await assert.rejects(api(b,'operator','grant',{address:a.wallet.address,amount:50}), /эмитента/);
-  await assert.rejects(api(b,'operator','resolveAppeal',{id:receipt.report_id,confirm:true}), /эмитента/);
+  const message=await fixture(a,'reportMessage',a.wallet.address,0,intervals);
+  const report=await fixture(a,'report',{address:a.wallet.address,program:0,intervals,message,signature:await a.wallet.signMessage(message)});
+  await student(b,'admin/attendance/pay',{key:report.key},401);
+  await student(b,'admin/attendance/confirm',{key:report.key},401);
   const input={id:receipt.report_id,key:report.key};
-  await api(b,'caseAdmin','confirm',input);
-  if (!process.env.PSH_TEST_ARBITER_URL) await assert.rejects(api(b,'caseAdmin','approve',input));
+  await fixture(b,'caseAdmin','confirm',input);
+  if (!process.env.PSH_TEST_ARBITER_URL) await assert.rejects(fixture(b,'caseAdmin','approve',input));
   const evidence=(await rest('arbiter/cases/'+input.id,reviewKey))[1];
   assert.deepEqual(evidence.minutes,[90,120]);assert.equal(evidence.expected,21);
   const mcpRequests=async requests=>{
@@ -191,9 +193,9 @@ test('два аккаунта, перевод, арбитраж и сверка 
     assert.equal(JSON.parse(submitted.content[0].text).status,'awaiting_approval');
   }
   assert.equal((await bal())[1].amount,first.me.balance-7);
-  const payout=await api(b,'caseAdmin','approve',input);
+  const payout=await fixture(b,'caseAdmin','approve',input);
   assert.equal(payout.amount,21);assert.equal(payout.status,'approved');
-  assert.equal((await api(b,'caseAdmin','approve',input)).tx,payout.tx);
+  assert.equal((await fixture(b,'caseAdmin','approve',input)).tx,payout.tx);
   await stop();
   // Restore the database state from just before receipt persistence while keeping the paid ledger.
   const client=await db.pool.connect();
@@ -221,12 +223,12 @@ test('два аккаунта, перевод, арбитраж и сверка 
     assert.equal((await once(telegram,'exit'))[0],0);
   }
   assert.equal((await snapshot(a)).me.address,a.wallet.address);
-  await assert.rejects(api(a,'account',{login:'alice',proof:'wrong'}));
-  const {keystore}=await api(a,'account',{login:'alice',proof:a.proof});
+  await student(a,'auth/keystore',{login:'alice',proof:'wrong'},422);
+  const {keystore}=await student(a,'auth/keystore',{login:'alice',proof:a.proof});
   const restored=await Wallet.fromEncryptedJson(keystore,'test-password-9432');
-  const {message:challenge}=await api(a,'challenge',restored.address);
-  await api(a,'join',{address:restored.address,signature:await restored.signMessage(challenge)});
+  const {message:challenge}=await student(a,'auth/challenge',{address:restored.address});
+  await student(a,'auth/login',{address:restored.address,signature:await restored.signMessage(challenge)});
   assert.equal((await snapshot(a)).me.balance,first.me.balance-7+21);
   assert.equal((await snapshot(a)).me.profile.name,'alice');
-  await api(a,'logout');assert.equal((await snapshot(a)).me,null);
+  await student(a,'auth/logout',{},204);assert.equal((await snapshot(a)).me,null);
 });

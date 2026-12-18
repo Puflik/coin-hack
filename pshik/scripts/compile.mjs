@@ -1,5 +1,5 @@
 // Компиляция LeafEconomy.sol (solc 0.8.28, EVM berlin) в build/LeafEconomy.json.
-// Используется сборкой сайта и тестами; при неизменном исходнике берётся кэш.
+// Используется узлом сети и тестами; при неизменном исходнике берётся кэш.
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';

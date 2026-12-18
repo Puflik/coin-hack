@@ -11,17 +11,15 @@
   },
   "scripts": {
     "compile": "node scripts/compile.mjs",
-    "build": "node scripts/build.mjs",
+    "build": "node scripts/compile.mjs",
     "test": "node --test test/*.test.mjs",
     "preview": "node scripts/local.mjs",
-    "start": "node scripts/build.mjs && node scripts/local.mjs",
-    "e2e": "node scripts/browser-check.cjs",
+    "start": "node scripts/local.mjs",
     "besu:start": "node network/start.mjs",
     "besu:deploy": "node network/deploy.mjs"
   },
   "dependencies": {
     "ethers": "6.13.5",
-    "jsqr": "1.4.0",
     "solc": "0.8.28"
   },
   "devDependencies": {

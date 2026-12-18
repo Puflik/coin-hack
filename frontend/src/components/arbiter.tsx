@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { api, request } from "@/lib/api";
 import { date } from "@/lib/student-wallet";
-import { useSession } from "@/hooks/use-legacy-base";
+import { useSession } from "@/hooks/use-session";
 import { Confirm, Login, Notice } from "@/components/campus";
 
 const topics: Record<string,string> = { reward: "Начисление за мероприятие", order: "Заказ", transfer: "Перевод", other: "Другое" };

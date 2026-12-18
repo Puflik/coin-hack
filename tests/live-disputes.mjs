@@ -30,7 +30,7 @@ async function openCase(sample,text) {
   const who=++uid;
   const {member,net,ledger}=await makeFixture(repo,sample,who,histories);
   const core=integration({repo,net,seed,env:process.env});
-  const {app}=await buildHttp({repo,net,core,ledger,port:4184,root:'dist',origin:'http://127.0.0.1:4184',listenHost:'127.0.0.1'});
+  const {app}=await buildHttp({repo,net,core,ledger,port:4184,origin:'http://127.0.0.1:4184',listenHost:'127.0.0.1'});
   const chat={telegram_user_id:who,chat_id:who};
   async function call(path,body) {
     const key=path.startsWith('agents/')?process.env.PSH_ARBITER_MCP_TOKEN:process.env.HACK_COIN_API_TOKEN;

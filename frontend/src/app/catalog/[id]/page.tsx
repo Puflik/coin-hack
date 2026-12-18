@@ -3,7 +3,7 @@
 import { useParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Login, Page, Photo, Notice } from "@/components/campus";
-import { useSession } from "@/hooks/use-legacy-base";
+import { useSession } from "@/hooks/use-session";
 import { money } from "@/lib/student-wallet";
 import { shop } from "@/lib/campus";
 

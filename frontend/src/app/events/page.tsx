@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useSession } from "@/hooks/use-legacy-base";
+import { useSession } from "@/hooks/use-session";
 import { api } from "@/lib/api";
 import { eventsApi } from "@/lib/campus";
 import { date } from "@/lib/student-wallet";
@@ -43,7 +43,7 @@ export default function Events() {
   return <Page title="События">
     <p className="muted mb-4">Участвуй, отмечай время и получай листики после подтверждения организатором.</p>
     <div className="chips" role="group" aria-label="Фильтры афиши">
-      {Object.entries(filters).map(([id, name]) => <button key={id} aria-pressed={id === filter}
+      {Object.entries(filters).filter(([id]) => address || !["mine","saved"].includes(id)).map(([id, name]) => <button key={id} aria-pressed={id === filter}
         className={id === filter ? "chip chip--active" : "chip"} onClick={() => setFilter(id)}>{name}</button>)}
     </div>
     {warning && <p role="alert">{warning}</p>}
@@ -56,10 +56,10 @@ export default function Events() {
           <p>{date(Date.parse(item.starts_at) / 1000)} · {item.location}</p>
           <p className="small">{Date.parse(item.ends_at) <= now ? "Завершено" :
             item.chain_program_id != null ? "С наградой PSH" : "Без начисления PSH"}</p>
-          <div className="row gap-2 wrap mt-3">
+          <div className="event-actions mt-3">
             <Link href={"/events/" + item.id} className="btn btn--primary btn--sm">Подробнее</Link>
-            <button className="btn btn--soft btn--sm" aria-pressed={saved.includes(item.id)} onClick={() => bookmark(item.id)}>
-              {saved.includes(item.id) ? "В закладках" : "Сохранить"}</button>
+            {address && <button className="btn btn--soft btn--sm" aria-pressed={saved.includes(item.id)} onClick={() => bookmark(item.id)}>
+              {saved.includes(item.id) ? "В закладках" : "Сохранить"}</button>}
           </div>
         </article>)}</div> : <p className="card">По этому фильтру событий нет.</p>}
     </div>

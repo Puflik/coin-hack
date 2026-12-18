@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Script from "next/script";
 import { z } from "zod";
 import { request } from "@/lib/api";
-import { useSession } from "@/hooks/use-legacy-base";
+import { useSession } from "@/hooks/use-session";
 import { Login, Notice, Page } from "@/components/campus";
 import { Button } from "@/components/ui/button";
 

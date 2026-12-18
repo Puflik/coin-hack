@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Bell } from "lucide-react";
-import { useSession } from "@/hooks/use-legacy-base";
+import { useSession } from "@/hooks/use-session";
 import { walletApi, date, money } from "@/lib/student-wallet";
 import { eventsApi, shop } from "@/lib/campus";
 import { describe } from "@/components/wallet/transactions";

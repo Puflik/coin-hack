@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { fastifyUrl, frontendOrigin, legacyOrigin } from "@/lib/server-config";
+import { fastifyUrl, frontendOrigin, fastifyOrigin } from "@/lib/server-config";
 
 export async function forward(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
@@ -10,15 +10,21 @@ export async function forward(request: NextRequest) {
     return Response.json({ code: "forbidden" }, { status: 403 });
   }
 
-  const headers = new Headers({ origin: legacyOrigin });
+  const headers = new Headers({ origin: fastifyOrigin });
   const cookie = request.headers.get("cookie");
   if (cookie) headers.set("cookie", cookie);
-  const hasBody = request.body !== null && request.headers.get("content-length") !== "0";
+  let hasBody = request.body !== null && request.headers.get("content-length") !== "0";
   if (hasBody) {
-    if (request.headers.get("content-type")?.split(";")[0] !== "application/json") {
-      return Response.json({ code: "json_required" }, { status: 415 });
+    if (request.headers.get("content-type")?.split(";")[0] === "application/json") {
+      headers.set("content-type", "application/json");
+    } else {
+      // Next может дать пустой поток для DELETE без Content-Length.
+      const reader = request.body!.getReader();
+      const { done } = await reader.read();
+      reader.releaseLock();
+      if (!done) return Response.json({ code: "json_required" }, { status: 415 });
+      hasBody = false;
     }
-    headers.set("content-type", "application/json");
   }
 
   try {

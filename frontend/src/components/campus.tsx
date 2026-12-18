@@ -4,13 +4,13 @@ import { type ReactNode, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { ApiError } from "@/lib/api";
 import { unlock, unlocked } from "@/lib/wallet";
-import { useDeviceAddress } from "@/hooks/use-legacy-base";
+import { useDeviceAddress } from "@/hooks/use-session";
 import { Button } from "./ui/button";
 
 export function Page({ title, children, shop }: { title: string; children: ReactNode; shop?: boolean }) {
   return <div className="page page-enter"><div className="container">
     <div className="page-head"><h1>{title}</h1>
-      {shop && <div className="row gap-2 wrap">
+      {shop && <div className="shop-actions row gap-2 wrap">
         {[["/catalog","Каталог"],["/catalog/cart","Корзина"],["/orders","Мои заказы"]].map(([href, label]) =>
           <Button key={href} asChild variant="secondary" size="sm"><Link href={href}>{label}</Link></Button>)}
       </div>}
@@ -20,7 +20,7 @@ export function Page({ title, children, shop }: { title: string; children: React
 
 export function Photo({ url }: { url: string | null }) {
   return url ? <img className="w-full max-h-56 rounded-lg object-cover" alt=""
-    src={url.startsWith("/assets/") ? "/legacy" + url : url} /> : null;
+    src={url} /> : null;
 }
 
 export function Login() {
@@ -55,7 +55,7 @@ export function Confirm({ address, label, action, children, sign = true, disable
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
   if (sign && device?.toLowerCase() !== address.toLowerCase()) return <div className="mt-4">
-    <p className="small mb-2">Для подписи войдите по логину или восстановите ключ на этом сайте.</p><Login /></div>;
+    <p className="small mb-2">Для подписи войдите по логину.</p><Login /></div>;
   return <form className="mt-4" method="post" onSubmit={async e => {
     e.preventDefault();
     if (busy) return;

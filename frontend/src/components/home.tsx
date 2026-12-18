@@ -1,6 +1,6 @@
 "use client";
 
-import { useSession } from "@/hooks/use-legacy-base";
+import { useSession } from "@/hooks/use-session";
 import Link from "next/link";
 import { Leaf, Wallet } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
@@ -52,7 +52,7 @@ function CardsLoading() {
   return <Skeleton className="h-32 w-64" role="status" aria-label="Загрузка" />;
 }
 
-export function Events({ origin }: { origin: string }) {
+export function Events() {
   const query = useQuery({ queryKey: ["events"], queryFn: ({ signal }) => api.events(signal) });
   if (query.isPending) return <CardsLoading />;
   if (query.isError) return <Retry reload={query.refetch} />;
@@ -63,7 +63,7 @@ export function Events({ origin }: { origin: string }) {
     const href = "/events/" + event.id;
     return <article className="card" key={event.id}>
       {event.photo_url && <img className="w-full max-h-56 rounded-lg object-cover" loading="lazy"
-        src={new URL(event.photo_url, origin).href} alt="" />}
+        src={event.photo_url} alt="" />}
       <h3><Link href={href}>{event.title}</Link></h3>
       <p>{new Date(event.starts_at).toLocaleString("ru-RU")} · {event.location}</p>
       {event.chain_program_id != null && <p className="small">С наградой PSH</p>}
@@ -72,7 +72,7 @@ export function Events({ origin }: { origin: string }) {
   });
 }
 
-export function Products({ origin }: { origin: string }) {
+export function Products() {
   const query = useQuery({ queryKey: ["products"], queryFn: ({ signal }) => api.products(signal) });
   if (query.isPending) return <CardsLoading />;
   if (query.isError) return <Retry reload={query.refetch} />;
@@ -80,7 +80,7 @@ export function Products({ origin }: { origin: string }) {
   if (!products.length) return <p className="muted">Товаров пока нет.</p>;
   return products.map(product =>
     <Link key={product.id} className="product-card" href={"/catalog/" + product.id}>
-      {product.photo_url && <img className="product-card__img" src={new URL(product.photo_url, origin).href} alt="" loading="lazy" />}
+      {product.photo_url && <img className="product-card__img" src={product.photo_url} alt="" loading="lazy" />}
       <span className="product-card__title">{product.title}</span>
       <span className="product-card__price">{product.price_psh.toLocaleString("ru-RU")} PSH</span>
       <span><span className="badge badge--outline">В наличии {product.stock}</span></span>
