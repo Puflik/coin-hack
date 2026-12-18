@@ -154,6 +154,7 @@ export function studentRoutes({ route, repo, data, net, call, enqueue, enrollmen
   route('POST', '/student/appeals', 'student', 'Отправить обращение', {
     body: object({ text: text(1000), requestId: Type.Optional(text(100)), ref: Type.Optional(Type.String({ maxLength: 120 })),
       topic: Type.Optional(Type.String({ enum: ['reward', 'order', 'transfer', 'other'] })),
-      program: Type.Optional(Type.Union([Type.Integer({ minimum: 0 }), Type.Null()])) }),
+      program: Type.Optional(Type.Union([Type.Integer({ minimum: 0 }), Type.Null()])),
+      confirmedMissing: Type.Optional(Type.Boolean()) }),
   }, (req, reply, wallet) => invoke(req, reply, 'appeal', { ...req.body, address: wallet }));
 }

@@ -45,14 +45,14 @@ export function integration({ repo, net, seed, ledger, provider, data:management
         !timingSafeEqual(Buffer.from(hash(secret)), Buffer.from(hash(supplied)))) fail(401, 'unauthorized');
   }
 
-  async function postReport(owner, text, key, source = 'telegram', topic = 'reward', ref = '', program, venue) {
+  async function postReport(owner, text, key, source = 'telegram', topic = 'reward', ref = '', program, venue, confirmedMissing = false) {
     text = typeof text === 'string' ? text.trim() : '';
     if (!text || text.length > 2000 || typeof key !== 'string' || !key || key.length > 200) fail(422, 'invalid_report', 'Проверьте текст обращения');
     if (!topics.has(topic) || typeof ref !== 'string' || ref.length > 120) fail(422, 'invalid_report', 'Проверьте тему и номер операции');
     if (topic === 'reward' && source === 'site' && (!Number.isInteger(program)
       || !(seed.programs[program] || await net.getProgram?.(program)))) fail(422, 'invalid_report', 'Выберите мероприятие');
     if (topic !== 'reward') program = undefined;
-    const fingerprint = hash(JSON.stringify(venue ? [text,topic,ref,program,venue] : program === undefined ? [text, topic, ref] : [text, topic, ref, program]));
+    const fingerprint = hash(JSON.stringify(confirmedMissing ? [text,topic,ref,program,venue,true] : venue ? [text,topic,ref,program,venue] : program === undefined ? [text, topic, ref] : [text, topic, ref, program]));
     return repo.transaction(async (data) => {
       await data.lockWallet(owner);
       const existing = await data.getRequest(owner, source, key);
@@ -96,6 +96,8 @@ export function integration({ repo, net, seed, ledger, provider, data:management
           }
         }
       }
+      if (confirmedMissing && source === 'site' && topic === 'reward' && program != null && !ref)
+        await data.setSetting('claim-confirmed-missing:' + c.id, true);
       if (venue) await linkVenue(data,c,venue);
       await data.saveRequest(owner, source, key, fingerprint, c.id);
       return { c, created: true };

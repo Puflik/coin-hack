@@ -146,7 +146,7 @@ export async function buildHttp({ ledger, repo, data, payments, events, net, cor
     if (method === 'report' || method === 'appeal') {
       if (ethers.getAddress(p.address) !== owner) reject('Нужен собственный кошелёк');
       if (method === 'report') return net.report(p);
-      const result = await core.postReport(owner, p.text, p.requestId || randomBytes(16).toString('hex'), 'site', p.topic || 'other', p.ref || '', p.program);
+      const result = await core.postReport(owner, p.text, p.requestId || randomBytes(16).toString('hex'), 'site', p.topic || 'other', p.ref || '', p.program, undefined, p.confirmedMissing === true);
       return result.c;
     }
     reject('Метод недоступен');

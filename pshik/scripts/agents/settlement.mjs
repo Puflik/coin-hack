@@ -40,9 +40,10 @@ export async function reconcileDispute(ports, c) {
   const {r,revision} = input;
   if (!r || (r.status !== 'paid' && r.expected !== 0)) return false;
   const thread = await readThread(repo,input);
+  const userConfirmed=await repo.getSetting('claim-confirmed-missing:'+c.id) === true;
   const guided=thread?.selected==='missing';
-  if (guided ? !await confirmedMissing(repo,input,thread) :
-      !isReceiptClaim(c.text) && !(isUnclearReceiptQuery(c.text) && thread?.text && isReceiptClaim(thread.text))) return false;
+  if (!userConfirmed && (guided ? !await confirmedMissing(repo,input,thread) :
+      !isReceiptClaim(c.text) && !(isUnclearReceiptQuery(c.text) && thread?.text && isReceiptClaim(thread.text)))) return false;
   const signed = await repo.getSetting('claim-signature:'+c.id);
   if ((signed && signed !== r.signature) || (c.evidence && c.evidence.expected !== r.expected)) return false;
   const facts = await inspectReceiptClaim(claim,r,net,ledger,data);

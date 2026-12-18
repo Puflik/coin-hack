@@ -174,9 +174,6 @@ function reportCard(report, showEvent = false) {
     <div class="actions">
       ${actions.confirm ? '<button type="button" data-report-confirm>Подтвердить табель</button>' : ''}
       ${actions.pay ? `<button type="button" data-report-open="pay">Начислить ${report.expected} PSH</button>` : ''}
-      ${actions.pay && report.revision ? `<button type="button" data-permission="${escape(report.case_id)}"
-        data-revision="${escape(report.revision)}" data-enable="${!report.authorized_until}" data-amount="${report.expected}">${report.authorized_until
-        ? 'Отменить разрешение до '+date(report.authorized_until) : 'Разрешить выплату при обращении на 24 часа'}</button>` : ''}
       ${actions.reject ? '<button type="button" data-report-open="reject">Отклонить</button>' : ''}
     </div>
     ${actions.reject ? `<form data-report-form="reject" hidden>

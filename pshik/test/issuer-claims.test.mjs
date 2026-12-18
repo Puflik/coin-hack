@@ -39,6 +39,8 @@ test('Disputed rewards: arbiter, issuer, manual review and replay protection',
   await repo.telegramLink(101,address);
   const actor=await data.bootstrapAdmin('fixture','Fixture',random());
   const env={HACK_COIN_API_TOKEN:random(),PSH_ARBITER_TOKEN:random(),PSH_AUTO_ISSUER:'1',PSH_ARBITER_URL:'http://arbiter:8080'};
+  const defaultAuthorization=process.env.PSH_TEST_DEFAULT_AUTH==='1';
+  if(defaultAuthorization) env.PSH_REVIEW_MODE='roles';
   let issuerCheck='clear';
   const responses=[];
   t.mock.method(globalThis,'fetch',async (url,options)=>{
@@ -78,7 +80,7 @@ test('Disputed rewards: arbiter, issuer, manual review and replay protection',
   const chat=await post('arbiter/chat',{question:'Сколько листиков?'});
   assert.equal(chat.json().answer,'Проверено',chat.body);
   const check=async()=>core.reconcileClaims(error=>{throw error;});
-  for (const i of [0,1,2,3,4]) {
+  for (const i of (defaultAuthorization?[0]:[0,1,2,3,4])) {
     const s={id:i,rate:6,minutes:60};
     const day=i+1;
     const date='2024-01-'+String(day).padStart(2,'0');
@@ -99,8 +101,8 @@ test('Disputed rewards: arbiter, issuer, manual review and replay protection',
     const before=(await net.snapshot(address)).me.balance;
     const proposal=await events.attendanceAction(actor.id,'confirm',key,undefined,event.id);
     assert.equal(proposal.status,'awaiting_approval');
-    const text=i===1?'Не учли смену': 'Мне не начислили листики';
-    const payload={text,topic:'reward',program};
+    const text=defaultAuthorization?'был на меро 12 числа, ничего не пришло':i===1?'Не учли смену': 'Мне не начислили листики';
+    const payload={text,topic:'reward',program,...(defaultAuthorization?{confirmedMissing:true}:{})};
     let id;
     if (i===2) {
       id=(await rest('reports',{...member,...payload},201)).report_id;
@@ -128,7 +130,7 @@ test('Disputed rewards: arbiter, issuer, manual review and replay protection',
       await core.adminCall(actor.id,'issue',request);
       await assert.rejects(core.adminCall(actor.id,'issue',request),{status:409});
     }
-    assert.equal((await repo.getCase(id)).status,'approved');
+    assert.equal((await repo.getCase(id)).status,defaultAuthorization?'already_paid':'approved');
     await core.recoverPayouts(e=>{throw e;});
     await check();
     assert.equal((await net.snapshot(address)).me.balance,before+6);

@@ -24,6 +24,11 @@ function Conversation({ address, onAppeal }: { address:string; onAppeal:(topic:s
   const [lines, setLines] = useState<{mine:boolean; text:string}[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  const [claimText, setClaimText] = useState("");
+  const [program, setProgram] = useState("");
+  const claimId = useRef("");
+  const cache = useQueryClient();
+  const events = useQuery({ queryKey:["events"], queryFn:({signal})=>api.events(signal), enabled:!!address && !!claimText });
   const [context, setContext] = useState<z.infer<typeof reply>["context"]>();
   const transcript = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -36,6 +41,25 @@ function Conversation({ address, onAppeal }: { address:string; onAppeal:(topic:s
       {lines.map((line,i) => <p key={i} className={line.mine ? "mine" : ""}>{line.text}</p>)}
       {busy && <p>Проверяю…</p>}
     </div>
+    {claimText && <div className="card">
+      <p>Проверить неполученное начисление по вашему обращению?</p>
+      <label className="field">Мероприятие<select className="input" value={program} onChange={e=>setProgram(e.target.value)}>
+        <option value="">Выберите мероприятие</option>
+        {events.data?.map(e=>e.chain_program_id != null && <option key={e.id} value={e.chain_program_id}>{e.title}</option>)}
+      </select></label>
+      <Notice error={events.error} retry={events.refetch}/>
+      <button type="button" className="btn btn--soft btn--sm" disabled={!program || busy} onClick={async()=>{
+        setBusy(true);
+        try {
+          if (!claimId.current) claimId.current=crypto.randomUUID();
+          const result=await request(path,z.object({id:z.string()}),{method:"POST",body:{text:claimText,topic:"reward",program:Number(program),ref:"",confirmedMissing:true,requestId:claimId.current}});
+          setLines(prev=>[...prev,{mine:false,text:`Обращение № ${result.id.slice(0,8)} создано. Статус можно проверить во вкладке «Мои обращения».`}]);
+          setClaimText("");setProgram("");claimId.current="";await cache.invalidateQueries({queryKey:["appeals",address]});
+        } catch {setLines(prev=>[...prev,{mine:false,text:"Не удалось создать обращение. Повторите попытку."}]);}
+        finally {setBusy(false);}
+      }}>Подтвердить и создать обращение</button>
+      <button type="button" onClick={()=>setClaimText("")}>Отмена</button>
+    </div>}
     <button className="btn btn--soft btn--sm" type="button" onClick={() => onAppeal(String(context?.dispute_topic || "other"))}>Подать обращение</button>
     <form className="question" onSubmit={async e => {
       e.preventDefault();
@@ -49,7 +73,10 @@ function Conversation({ address, onAppeal }: { address:string; onAppeal:(topic:s
         setContext(response.context);
         const route = response.context?.topic;
         let answer = response.answer;
-        if (route === "dispute" || route === "bot_help") {
+        if (route === "dispute" && response.context?.dispute_topic === "reward" && response.context?.reward_subject === "missing") {
+          claimId.current=""; setClaimText(question); setProgram("");
+          answer = "Я понял, что начисление не пришло. Выберите мероприятие и подтвердите создание обращения.";
+        } else if (route === "dispute" || route === "bot_help") {
           answer = "Нажмите «Подать обращение» под сообщениями, выберите тему и опишите ситуацию. " +
             "Для спора о начислении выберите мероприятие. Результат появится во вкладке «Мои обращения».";
         } else if (route === "write_request" || route === "capabilities") {

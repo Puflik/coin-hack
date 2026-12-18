@@ -1,5 +1,5 @@
-// Conditional permission for ONE issuer-reviewed attendance revision. Capturing
-// the permission when filing prevents a new grant from reviving old messages.
+// Automatic settlement requires a current issuer-reviewed attendance revision.
+// The claim retains its original report signature to prevent stale settlement.
 import { confirmedPair } from './venue-workflow.mjs';
 import { randomUUID } from 'node:crypto';
 import { isReceiptClaim, isUnclearReceiptQuery } from './intent.mjs';
@@ -48,19 +48,22 @@ export async function pendingPayment(db,c,pairId) {
   if (c.status!=='in_review' || c.evidence || c.ref || !['site','telegram'].includes(c.source) ||
       c.topic!=='reward' || !Number.isSafeInteger(c.program)) return;
   const link=await db.getSetting(claimKey(c.id));
-  if (!link) return;
   const input=await subject(db,c);
   if (!await confirmedPair(db,c,pairId)) return;
-  if (!pairId && !isReceiptClaim(c.text)) {
+  const userConfirmed=await db.getSetting('claim-confirmed-missing:'+c.id) === true;
+  if (!pairId && !userConfirmed && !isReceiptClaim(c.text)) {
     const thread=await readThread(db,input);
     if (thread?.selected==='missing') {
       if (!await confirmedMissing(db,input,thread)) return;
     } else if (!isUnclearReceiptQuery(c.text) || !thread?.text || !isReceiptClaim(thread.text)) return;
   }
-  const proposal=await db.getCase(link.proposal);
-  if (!matches(proposal,input.r) || proposal.address!==c.address || proposal.program!==c.program) return;
-  const grant=await permission(db,proposal);
-  if (!grant || grant.id!==link.grant || grant.amount!==input.r.expected) return;
+  const signed=await db.getSetting('claim-signature:'+c.id);
+  if (!signed || signed!==input.r?.signature) return;
+  const candidates=db.attendanceCases ? await db.attendanceCases(c.program) : [];
+  const proposal=candidates.find(item=>matches(item,input.r)) || (link && await db.getCase(link.proposal));
+  if (!matches(proposal,input.r) || proposal.address!==c.address || proposal.program!==c.program || !proposal.confirmedBy) return;
+  if (await db.getSetting('automatic-issuer-used:'+proposal.evidence.revision)) return;
+  const grant={id:'automatic:'+proposal.evidence.revision,revision:proposal.evidence.revision,actor:proposal.confirmedBy,amount:input.r.expected};
   return {grant,proposal,claim:c.id,...(pairId && {pairId})};
 }
 
@@ -71,5 +74,5 @@ export async function consumeGrant(db,authorization) {
   else await db.lockCase(claim);
   const current=await pendingPayment(db,await db.getCase(claim),authorization.pairId);
   assertCurrent(current?.grant.id===grant.id);
-  await db.setSetting(key(grant.revision),{...grant,claim,used:Date.now()});
+  await db.setSetting('automatic-issuer-used:'+grant.revision,{claim,used:Date.now()});
 }

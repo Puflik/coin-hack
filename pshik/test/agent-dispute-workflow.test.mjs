@@ -21,7 +21,7 @@ function setup(first='Мне не начислили за участие на о
   const claims=cases.map((c,i)=>({id:c.id,program:i,revision:revisionOf(c,reports[i]),
     pending:true,basis:pendingBasis({c,r:reports[i]})}));
   const pair={id:'link',confirmed_at:new Date(),binding_id:'v1',selection:{address:'wallet',uid:'101',claims}};
-  const proposal={id:'issuer',address:'wallet',program:0,status:'awaiting_approval',source:'event_attendance',
+  const proposal={id:'issuer',confirmedBy:'admin',address:'wallet',program:0,status:'awaiting_approval',source:'event_attendance',
     review:{outcome:'recommend_payment'},evidence:{revision:'original',key:reports[0].key,signature:'signed',expected:6}};
   const binding={uid:'101',binding_id:'v1'};
   const grant={id:'prior',revision:'original',amount:6,expires:Date.now()+60000};
@@ -34,13 +34,13 @@ function setup(first='Мне не начислили за участие на о
   return {repo,pair,binding,reports,grant,c:cases[0]};
 }
 
-test('two-venue selection requires a separate unexpired issuer permission captured on filing',async()=>{
-  const {repo,pair,c,grant}=setup();
+test('two-venue selection requires confirmation and an unchanged signed report',async()=>{
+  const {repo,pair,c,grant,reports}=setup();
   assert.equal(await pendingPayment(repo,c),undefined);
   assert.equal(await pendingPayment(repo,c,'other'),undefined);
   const auth=await pendingPayment(repo,c,pair.id);
-  assert.equal(auth.grant,grant);
-  grant.revoked=true;
+  assert.equal(auth.grant.amount,grant.amount);
+  reports[0].signature='changed';
   await assert.rejects(consumeGrant(repo,auth),{status:409});
   assert.equal(grant.claim,undefined);
 });
