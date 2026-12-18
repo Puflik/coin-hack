@@ -1,0 +1,97 @@
+/* ==========================================================================
+   «Пшик» · дизайн-токены
+   Брендбук «Пшик»: кремовый #FFF6E7, кофейный #3C2A20, зелёный #5EA646,
+   тёмно-зелёный #3E6B38, жёлтый #F4D34F, светло-зелёный #E8EFC3,
+   розовый #F3ABB6, ошибки #BA3028.
+   ========================================================================== */
+
+/* Шрифт Rubik подключается в index.html (assets/fonts/rubik.css) */
+
+:root {
+  /* --- Брендовая палитра --- */
+  --cream:        #FFF6E7;   /* основной фон сайта */
+  --cream-2:      #FBEBCF;   /* тёплый кремовый, глубина поверхностей */
+  --coffee:       #3C2A20;   /* основной текст, контуры */
+  --coffee-soft:  #7A6250;   /* вторичный текст */
+  --coffee-faint: #846855;   /* третичный текст, подписи (контраст ≥ 4.5:1) */
+  --green:        #5EA646;   /* главный цвет бренда, листик-коин */
+  --green-dark:   #3E6B38;   /* кнопки с белым текстом, «Подтверждено» */
+  --green-deep:   #2C4E26;   /* глубокая зелень кошелька */
+  --green-night:  #223D1D;   /* самый глубокий фон кошелька */
+  --yellow:       #F4D34F;   /* акцент, «Ожидание» */
+  --light-green:  #E8EFC3;   /* текущее посещение, мягкие плашки */
+  --pink:         #F3ABB6;   /* детали маскота, мягкие акценты */
+  --red:          #BA3028;   /* ошибки, «Отклонено» */
+  --white:        #FFFFFF;   /* карточки, формы */
+
+  /* --- Роли цвета --- */
+  --bg:            var(--cream);
+  --text:          var(--coffee);
+  --text-2:        var(--coffee-soft);
+  --text-3:        var(--coffee-faint);
+  --surface:       var(--white);
+  --surface-soft:  var(--light-green);
+  --accent:        var(--green);
+  --accent-strong: var(--green-dark);
+  --danger:        var(--red);
+
+  /* Палитра личного кошелька (глубокая зелень) */
+  --wallet-bg-1:   #3E6B38;
+  --wallet-bg-2:   #2C4E26;
+  --wallet-bg-3:   #223D1D;
+  --wallet-text:   #FFF6E7;
+  --wallet-text-2: #D8E5C8;
+  --wallet-card:   #FFFFFF;
+  --wallet-glass:  rgba(255, 246, 231, 0.10);
+  --wallet-line:   rgba(255, 246, 231, 0.22);
+
+  /* --- Типографика: Rubik, табличные цифры для сумм --- */
+  --font: 'Rubik', -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --fs-display: 40px;   /* баланс */
+  --fs-h1: 32px;
+  --fs-h2: 24px;
+  --fs-h3: 18px;
+  --fs-body: 16px;
+  --fs-small: 14px;
+  --fs-micro: 12px;
+  --lh-tight: 1.15;
+  --lh-body: 1.5;
+
+  /* --- Ритм 4px --- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+  --sp-12: 48px;
+  --sp-16: 64px;
+
+  /* --- Формы --- */
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 24px;
+  --radius-pill: 100px;
+  --shadow-soft: 0 2px 8px rgba(60, 42, 32, 0.06);
+  --shadow-card: 0 8px 24px rgba(60, 42, 32, 0.10);
+  --shadow-pop: 0 12px 40px rgba(60, 42, 32, 0.18);
+
+  /* --- Размеры --- */
+  --rail-w: 248px;
+  --tabbar-h: 62px;
+  --topbar-h: 60px;
+  --content-max: 1160px;
+
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+@media (max-width: 719px) {
+  :root {
+    --fs-display: 34px;
+    --fs-h1: 24px;
+    --fs-h2: 20px;
+    --fs-h3: 17px;
+  }
+}

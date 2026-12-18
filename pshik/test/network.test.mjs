@@ -1,4 +1,4 @@
-// Сквозной сценарий узла: тот же network.js, что работает в Web Worker сайта,
+// Сквозной сценарий узла: тот же network.cjs, что работает на сервере,
 // поверх Ganache в Node. Проверяет развёртывание, допуск подписью, переводы,
 // заказы, торги, табель и выплату, обозреватель и перезапуск с диска.
 import test from 'node:test';
@@ -13,8 +13,8 @@ import {compile} from '../scripts/compile.mjs';
 
 const require = createRequire(import.meta.url);
 const seed = require('../scripts/demo-seed.cjs');
-const attendance = require('../web/js/attendance.js');
-const PSHNetwork = require('../web/js/network.js');
+const attendance = require('../scripts/attendance.cjs');
+const PSHNetwork = require('../scripts/network.cjs');
 
 function memoryStore() {
   const map = new Map();

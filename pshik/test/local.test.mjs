@@ -20,7 +20,7 @@ test('два аккаунта, перевод, арбитраж и сверка 
   const botKey=hexlify(randomBytes(32)), reviewKey=process.env.PSH_TEST_ARBITER_TOKEN || hexlify(randomBytes(32));
   let child;
   async function start(){
-    child=fork('scripts/local.mjs',{silent:true,env:{...process.env,PORT:String(port),PSH_LOCAL_DATA:dir,DATABASE_URL:database,
+    child=fork('scripts/local.mjs',{silent:true,env:{...process.env,PORT:String(port),PSH_PUBLIC_ORIGIN:origin,PSH_LOCAL_DATA:dir,DATABASE_URL:database,
       // This fixture intentionally exercises the three-tool legacy client.
       PSH_ARBITER_MCP_TOKEN:'',PSH_REVIEW_MODE:'',PSH_DB_SCHEMA:schema,PSH_DEMO_SEED:"1",HACK_COIN_API_TOKEN:botKey,PSH_ARBITER_TOKEN:reviewKey,PSH_ARBITER_URL:process.env.PSH_TEST_ARBITER_URL || ''}});
     await new Promise((ok,fail)=>{
@@ -44,10 +44,22 @@ test('два аккаунта, перевод, арбитраж и сверка 
     if(res.headers.has('set-cookie'))user.cookie=res.headers.get('set-cookie').split(';')[0];
     return result.result;
   };
+  async function student(user, path, body, expected = 200) {
+    const response = await fetch(origin + '/api/v1/' + path, {
+      method: body ? 'POST' : 'GET',
+      headers: { origin, cookie: user.cookie || '', ...(body && { 'content-type': 'application/json' }) },
+      body: body && JSON.stringify(body),
+    });
+    if (response.headers.has('set-cookie')) user.cookie = response.headers.get('set-cookie').split(';')[0];
+    const result = response.status === 204 ? null : await response.json();
+    assert.equal(response.status, expected, path + ': ' + (result?.message || result?.code || ''));
+    return result;
+  }
+  await student({}, 'student/wallet', undefined, 401);
   const make=async login=>{
     const wallet=Wallet.createRandom(),user={wallet,login,proof:hexlify(randomBytes(32)).slice(2)};
-    const {message}=await api(user,'challenge',wallet.address);
-    await api(user,'join',{login,name:login,group:'test',address:wallet.address,signature:await wallet.signMessage(message),
+    const {message}=await student(user,'auth/challenge',{address:wallet.address});
+    await student(user,'auth/register',{login,name:login,group:'test',address:wallet.address,signature:await wallet.signMessage(message),
       proof:user.proof,keystore:await wallet.encrypt('test-password-9432')});
     return user;
   };
@@ -58,9 +70,27 @@ test('два аккаунта, перевод, арбитраж и сверка 
   assert.equal(first.me.balance,164);
   assert.equal(second.me.balance,164);
   const abi=new Interface((await compile()).abi);
-  const raw=await a.wallet.signTransaction({to:first.contract,chainId:first.chainId,type:0,gasPrice:0,gasLimit:3000000,
-    nonce:await api(a,'nonce',a.wallet.address),data:abi.encodeFunctionData('transfer',[b.wallet.address,7,hexlify(randomBytes(32))])});
-  await api(a,'submit',raw);
+  assert.equal((await student(a, 'auth/me')).login, 'alice');
+  await student(a, 'auth/logout', {}, 204);
+  await student(a, 'auth/me', undefined, 401);
+  const credentials = { login: a.login, proof: a.proof };
+  await student(a, 'auth/keystore', { ...credentials, proof: '0'.repeat(64) }, 401);
+  assert.ok((await student(a, 'auth/keystore', credentials)).keystore);
+  const address = a.wallet.address;
+  const challengeForLogin = await student(a, 'auth/challenge', { address });
+  const signature = await a.wallet.signMessage(challengeForLogin.message);
+  await student(a, 'auth/login', { address, signature });
+  const prepared = await student(a, 'student/transfers/prepare', { to: b.wallet.address, amount: 7 });
+  const transfer = { raw_transaction: await a.wallet.signTransaction(prepared) };
+  await student(b, 'student/transfers/submit', transfer, 422);
+  await student(a, 'student/transfers/submit', transfer);
+  assert.equal((await student(a, 'student/transfers/submit', transfer)).repeated, true);
+  const dashboard = await student(a, 'student/dashboard');
+  assert.equal(dashboard.wallet.available, first.me.balance - 7);
+  const historyPage = await student(a, 'student/transactions?kind=transfer&limit=1');
+  const receiptPath = 'student/transactions/' + encodeURIComponent(historyPage.items[0].id);
+  assert.equal((await student(a, receiptPath)).delta, -7);
+  await student(b, receiptPath, undefined, 404);
   assert.equal((await snapshot(b)).me.balance,second.me.balance+7);
   assert.equal((await api(b,'snapshot',a.wallet.address)).me,null);
   await assert.rejects(api(b,'operator','mint',{amount:100}));

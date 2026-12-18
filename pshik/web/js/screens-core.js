@@ -32,30 +32,9 @@ PSH.uiState = PSH.uiState || {};
     </a>`;
   };
 
-  PSH.comp.eventCard = function (ev) {
-    const shapeCls = ev.shape === 'tall' ? ' event-card--tall' : ev.shape === 'wide' ? ' event-card--wide' : '';
-    const bm = M.bookmarks().includes(ev.key);
-    const enrolled = ev.my && ev.my.role;
-    const tag = enrolled ? badge('ok', ev.my.paid ? 'Начислено' : 'Вы записаны') : ev.rewarded ? badge('green', 'С наградой') : badge('outline', 'Анонс партнёра');
-    return `<article class="event-card${shapeCls}">
-      <a class="card-link" href="#/events/${ev.key}" tabindex="-1" aria-hidden="true">
-        <img class="event-card__img" src="${ev.cover}" alt="" loading="lazy">
-      </a>
-      <span class="event-card__badge">${tag}</span>
-      <button class="event-card__book${bm ? ' event-card__book--on' : ''}" data-action="toggle-bookmark" data-key="${ev.key}"
-        aria-label="${bm ? 'Убрать из закладок' : 'Добавить в закладки'}: ${esc(ev.title)}" aria-pressed="${bm}">${icon('bookmark')}</button>
-      <a class="card-link event-card__body" href="#/events/${ev.key}">
-        <span class="event-card__title">${esc(ev.title)}</span>
-        <span class="event-card__meta">${icon('calendar', 'icon--sm')} ${esc(ev.dateLabel)}</span>
-        <span class="event-card__meta">${icon('home', 'icon--sm')} ${esc(ev.place)}</span>
-        ${ev.rewardLabel ? `<span class="row gap-2"><span class="badge badge--wait">${icon('leaf')}${esc(ev.rewardLabel)}</span></span>` : ''}
-      </a>
-    </article>`;
-  };
-
   PSH.comp.productCard = function (p) {
-    const price = p.mixed ? `до ${p.maxDiscount} PSH <small>+ ₽ по чеку</small>` : `${num(p.price)} PSH`;
-    return `<a class="product-card${p.inStock ? '' : ' product-card--sold'}" href="${esc(p.href || '#/catalog/' + p.key)}">
+    const price = `${num(p.price)} PSH`;
+    return `<a class="product-card${p.inStock ? '' : ' product-card--sold'}" href="${esc(p.href)}">
       ${p.img ? `<img class="product-card__img" src="${esc(p.img)}" alt="" loading="lazy">` : ''}
       <span class="product-card__title">${esc(p.title)}</span>
       <span class="product-card__price">${price}</span>
@@ -132,20 +111,6 @@ PSH.uiState = PSH.uiState || {};
           <div class="section-head"><h2>${icon('store')} Из каталога кампуса</h2><a href="#/catalog">Весь каталог</a></div>
           <div class="h-scroll" data-home-products aria-live="polite">Загрузка…</div>
 
-          <div class="section-head"><h2>${icon('cube')} Под капотом</h2><a href="#/about">Как устроена сеть</a></div>
-          <div class="card net-card">
-            <div class="net-card__grid">
-              <div><div class="stat__label">Сеть</div><div class="net-card__value">Ganache · ${s ? s.chainId : '734903'}</div></div>
-              <div><div class="stat__label">Высота</div><div class="net-card__value num">${s ? 'блок ' + num(s.block) : '—'}</div></div>
-              <div><div class="stat__label">Выпуск</div><div class="net-card__value num">${s ? pshPlain(s.stats.supply) : '—'}</div></div>
-              <div><div class="stat__label">Инвариант выпуска</div><div class="net-card__value">${s ? (s.stats.audit ? badge('ok', 'сходится') : badge('err', 'расхождение')) : '—'}</div></div>
-            </div>
-            <p class="muted small mt-4">Контракт LeafEconomy выполняется в Ganache. PostgreSQL хранит мероприятия, товары, аккаунты и обращения.</p>
-            <div class="row gap-3 wrap mt-4">
-              <a class="btn btn--ghost btn--sm" href="#/operator">${icon('users', 'icon--sm')} Кабинет демо-ролей</a>
-            </div>
-          </div>
-
           <div class="feedback mt-8">
             <img src="assets/mascot/st-thumb.webp" alt="" style="width:72px">
             <div class="grow">
@@ -182,8 +147,6 @@ PSH.uiState = PSH.uiState || {};
       const rewardProgram = reward ? M.program(reward.program) : null;
       const rewardReport = rewardProgram && rewardProgram.my && rewardProgram.my.report;
       const rewardEntry = reward ? s.history.find((h) => h.tx === reward.tx) : null;
-      const events = M.programs().filter((e) => !e.hidden && e.last > s.time && !(e.my && e.my.role)).slice(0, 3);
-
       const card = `
         <div class="psh-card">
           <div class="psh-card__pattern" aria-hidden="true"></div>
@@ -221,23 +184,23 @@ PSH.uiState = PSH.uiState || {};
         <div class="quick-actions">
           <a class="quick-action" href="#/wallet/send">${icon('send')}<span>Перевести</span></a>
           <a class="quick-action" href="#/wallet/receive">${icon('receive')}<span>Получить</span></a>
-          <a class="quick-action quick-action--desk" href="#/wallet/scan">${icon('scan')}<span>Оплатить</span></a>
+          <a class="quick-action quick-action--desk" href="#/qr">${icon('qr')}<span>Мой QR</span></a>
           <a class="quick-action" href="#/activity">${icon('doc')}<span>История</span></a>
         </div>`;
 
       let nowCard = '';
       if (pending.length) {
         const p = pending[0];
-        nowCard = `<a class="now-card" href="#/events/${p.key}">
+        nowCard = `<a class="now-card" href="#/managed-events/${esc(p.key)}">
           <span class="now-card__pulse" aria-hidden="true"></span>
           <div class="grow"><h3>${esc(p.short)} · табель на проверке</h3>
             <p class="small muted">Предварительно ${p.my.report.expected} PSH · организатор подтвердит время</p></div>
           ${badge('wait', 'На проверке')}</a>`;
       } else if (upcoming) {
-        nowCard = `<a class="now-card" href="#/events/${upcoming.key}">
+        nowCard = `<a class="now-card" href="#/managed-events/${esc(upcoming.key)}">
           <span class="now-card__pulse" aria-hidden="true"></span>
           <div class="grow"><h3>${esc(upcoming.short)} · ${esc(upcoming.dateLabel)}</h3>
-            <p class="small muted">${esc(PSH.seed.roles[upcoming.my.role].name)} · ${upcoming.rate[upcoming.my.role]} PSH/ч · после программы отметьте время</p></div>
+            <p class="small muted">${esc(upcoming.roleNames?.[upcoming.my.role] || 'Роль ' + upcoming.my.role)} · ${upcoming.rate[upcoming.my.role]} PSH/ч · после программы отметьте время</p></div>
           ${badge('ok', 'Вы записаны')}</a>`;
       } else {
         nowCard = `<a class="now-card" href="#/events">
@@ -262,7 +225,7 @@ PSH.uiState = PSH.uiState || {};
             <div class="kv">
               <div class="kv-row"><dt>Событие</dt><dd>${esc(rewardProgram.title)}</dd></div>
               <div class="kv-row"><dt>Подтверждено времени</dt><dd>${fmt.duration(reward.seconds)} (${Math.floor(reward.seconds / 60)} минут)</dd></div>
-              ${rewardReport ? `<div class="kv-row"><dt>Правило</dt><dd>${esc(PSH.seed.roles[rewardReport.role].name)} · ${rewardProgram.rate[rewardReport.role]} PSH за час</dd></div>
+              ${rewardReport ? `<div class="kv-row"><dt>Правило</dt><dd>${esc(rewardProgram.roleNames?.[rewardReport.role] || 'Роль ' + rewardReport.role)} · ${rewardProgram.rate[rewardReport.role]} PSH за час</dd></div>
               <div class="kv-row"><dt>Расчёт</dt><dd>${Math.floor(reward.seconds / 60)} × ${rewardProgram.rate[rewardReport.role]} PSH/ч ÷ 60 = <b>${reward.amount} PSH</b></dd></div>` : ''}
               <div class="kv-row"><dt>Блок</dt><dd class="num">${num(reward.block)}</dd></div>
             </div>
@@ -290,7 +253,7 @@ PSH.uiState = PSH.uiState || {};
           </div>
           <div class="card card--glass">
             <h3 class="mb-2">Ближайшая запись</h3>
-            ${upcoming ? `<p class="small">${esc(upcoming.short)} · ${esc(upcoming.dateLabel)}</p><a class="btn btn--soft btn--sm mt-3" href="#/events/${upcoming.key}">Открыть событие</a>`
+            ${upcoming ? `<p class="small">${esc(upcoming.short)} · ${esc(upcoming.dateLabel)}</p><a class="btn btn--soft btn--sm mt-3" href="#/managed-events/${esc(upcoming.key)}">Открыть событие</a>`
               : '<p class="small">Вы пока никуда не записаны.</p><a class="btn btn--soft btn--sm mt-3" href="#/events">Афиша</a>'}
           </div>
         </div>`;
@@ -307,10 +270,6 @@ PSH.uiState = PSH.uiState || {};
           <div class="split split--even">
             <div class="col gap-4">
               ${card}${breakdown}${quick}${nowCard}${accrual}${ops}
-              ${events.length ? `<div class="card card--glass">
-                <div class="row-2 mb-4"><h3>Из афиши для тебя</h3><a class="small" href="#/events" style="color:var(--yellow)">Все события</a></div>
-                <div class="h-scroll">${events.map((e) => PSH.comp.eventCard(e)).join('')}</div>
-              </div>` : ''}
             </div>
             ${aside}
           </div>
@@ -527,19 +486,6 @@ PSH.uiState = PSH.uiState || {};
   PSH.actions['share-address'] = function () {
     navigator.share({ title: 'Мой адрес в сети «Пшик»', text: snap().me.address }).catch(() => {});
   };
-  PSH.actions['peer-pay'] = async function (el) {
-    el.setAttribute('aria-disabled', 'true');
-    try {
-      const r = await PSH.node.call('operator', 'peerTransfer', { peer: 0, to: snap().me.address, amount: 15 });
-      await PSH.refresh();
-      toast(`Кристина перевела 15 PSH · блок ${r.block}`, 'ok');
-    } catch (e) {
-      toast(e.message, 'err');
-    } finally {
-      el.removeAttribute('aria-disabled');
-    }
-  };
-
   /* ================= ОПЛАТА ПО КОДУ ================= */
 
   PSH.screens.scan = {
@@ -731,8 +677,8 @@ PSH.uiState = PSH.uiState || {};
         extra = `
           <div class="kv mt-4">
             <div class="kv-row"><dt>Событие</dt><dd>${esc(p ? p.title : '')}</dd></div>
-            ${rep ? `<div class="kv-row"><dt>Правило</dt><dd>${esc(PSH.seed.roles[rep.role].name)} · ${rate} PSH за час · LeafEconomy v2</dd></div>` : ''}
-            <div class="kv-row"><dt>Подтвердил</dt><dd>${esc(PSH.seed.organizerName)} · ${esc(fmt.dateTime(e.time))}</dd></div>
+            ${rep ? `<div class="kv-row"><dt>Правило</dt><dd>${esc(p.roleNames?.[rep.role] || 'Роль ' + rep.role)} · ${rate} PSH за час · LeafEconomy v2</dd></div>` : ''}
+            <div class="kv-row"><dt>Начислено</dt><dd>${esc(fmt.dateTime(e.time))}</dd></div>
             ${reward ? `<div class="kv-row"><dt>Доказательство табеля</dt><dd><code class="hash">${esc(fmt.hash(reward.evidence))}</code></dd></div>` : ''}
           </div>
           ${rep ? `<h3 class="mt-6 mb-2">Подтверждённые интервалы</h3>

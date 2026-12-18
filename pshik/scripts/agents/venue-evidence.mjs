@@ -1,7 +1,7 @@
 // Read-only. A pair is a server record of the participant's selection, never
 // inferred from two similar complaints, their order, or a model response.
 import { ethers } from 'ethers';
-import attendance from '../../web/js/attendance.js';
+import attendance from '../attendance.cjs';
 import { digest, inspect, participantCase, revisionOf } from './analysis.mjs';
 import { publication } from './funding.mjs';
 import { subject } from './investigations.mjs';

@@ -1,14 +1,8 @@
-/* ==========================================================================
-   «Пшик» · модель экрана: соединяет снимок сети с описаниями из seed.js.
-   Здесь только чтение и подписи для интерфейса, денежной логики нет —
-   все суммы приходят из контракта.
-   ========================================================================== */
+/* Модель представления данных кошелька и операций. */
 window.PSH = window.PSH || {};
 
 PSH.model = (function () {
   const { fmt, esc } = PSH.ui;
-  const seed = PSH.seed;
-  const A = PSH.attendance;
   const snap = () => PSH.store.snap;
   const ORDER_STAGE = ['', 'К выдаче', 'Выдан', 'Возвращён'];
 
@@ -23,80 +17,20 @@ PSH.model = (function () {
     return `${span} · ${wd(first)}–${wd(last)}`;
   }
 
-  function roleList(p) {
-    const out = [];
-    for (let r = 1; r < 4; r++) {
-      if (p.rate[r] > 0 && (p.seats[r] > 0 || (p.chain && p.chain.seats[r] > 0) || seed.programs[p.id].seats[r] > 0)) {
-        out.push({ role: r, name: seed.roles[r].name, duties: seed.roles[r].duties, rate: p.rate[r], max: A.roleMax(seed.programs[p.id], r), free: p.chain ? p.chain.seats[r] : seed.programs[p.id].seats[r], total: seed.programs[p.id].seats[r] });
-      }
-    }
-    return out;
-  }
-
   function programs() {
-    const s = snap();
-    return seed.programs.map((meta, id) => {
-      const chain = s && s.programs[id];
-      const sessions = chain ? chain.sessions : [];
-      const p = Object.assign({}, meta, { id, chain, sessions, kind: 'program', rewarded: true });
-      p.roles = roleList(p);
-      const rates = p.roles.map((r) => r.rate);
-      const maxes = p.roles.map((r) => r.max);
-      p.rewardLabel = rates.length ? `до ${Math.max(...maxes)} PSH · ${Math.min(...rates) === Math.max(...rates) ? rates[0] : Math.min(...rates) + '–' + Math.max(...rates)} PSH/ч` : '';
-      p.dateLabel = datesLabel(sessions);
-      p.first = sessions.length ? sessions[0].start : 0;
-      p.last = sessions.length ? sessions[sessions.length - 1].end : 0;
-      const free = p.roles.reduce((sum, r) => sum + (r.free || 0), 0);
-      p.seatsLabel = chain && !chain.open ? 'Запись закрыта' : free ? `Свободно ${free} ${fmt.plural(free, 'место', 'места', 'мест')}` : 'Мест нет';
-      p.my = chain && chain.my;
-      return p;
-    });
+    return (snap()?.programs || []).filter(p => p.managed).map(p => ({
+      ...p, short: p.title, dateLabel: datesLabel(p.sessions), last: p.sessions.at(-1)?.end || 0,
+    }));
   }
 
-  function announcements() {
-    const s = snap();
-    const base = s ? s.startDay : A.dayStart(Math.floor(Date.now() / 1000));
-    return seed.announcements.map((a) => {
-      const start = base + a.day.offset * A.DAY + A.clock(a.day.from);
-      return Object.assign({}, a, { kind: 'announcement', external: true, rewarded: false, first: start, last: start, dateLabel: `${fmt.dayMonth(start)} · ${fmt.weekday(start).replace('.', '')} · ${a.day.from}`, seatsLabel: 'Вход свободный' });
-    });
-  }
-
-  function events() {
-    return programs().filter(p => !p.hidden).concat(announcements()).sort((a, b) => a.first - b.first);
-  }
-
-  function eventByKey(key) {
-    return events().find((e) => e.key === key);
-  }
-
-  function items() {
-    const s = snap();
-    return seed.items.map((meta, id) => {
-      const chain = s && s.items[id];
-      const it = Object.assign({}, meta, { id, chain });
-      it.stock = chain ? chain.stock : meta.stock;
-      it.inStock = it.unlimited || it.stock > 0;
-      it.mixed = meta.check > 0;
-      it.maxDiscount = it.mixed ? Math.floor((meta.check * 20) / 10000) : 0;
-      it.stockLabel = it.unlimited ? 'Без ограничения' : !it.inStock ? 'Закончился' : it.stock <= 5 ? `Осталось ${it.stock}` : `В наличии ${it.stock} шт.`;
-      it.sectorLabel = seed.sectors[meta.sector];
-      return it;
-    });
-  }
-
-  function itemByKey(key) {
-    return items().find((i) => !i.hidden && i.key === key);
-  }
-
-  function orderTitle(o) {
-    return seed.items[o.item] ? seed.items[o.item].title : `Товар №${o.item}`;
+  function orderTitle(order) {
+    return order.product?.title || `Товар №${order.item}`;
   }
 
   function program(id) {
     const chain = snap()?.programs[id];
     const title = chain?.title || `Программа №${id}`;
-    return seed.programs[id] || { ...chain, title, short: title };
+    return { ...chain, title, short: title };
   }
 
   /** Описание строки истории по событию Flow. */
@@ -172,7 +106,7 @@ PSH.model = (function () {
     });
     programs().forEach((p) => {
       const r = p.my && p.my.report;
-      if (r && (r.status === 'rejected' || r.status === 'review')) list.push({ id: 'report:' + p.id + ':' + r.status, icon: 'alert', title: r.status === 'review' ? `Табель на сверке · ${p.short}` : `Табель не принят · ${p.short}`, text: r.reason || '', time: r.submittedAt, href: `#/events/${p.key}` });
+      if (r && (r.status === 'rejected' || r.status === 'review')) list.push({ id: 'report:' + p.id + ':' + r.status, icon: 'alert', title: r.status === 'review' ? `Табель на сверке · ${p.short}` : `Табель не принят · ${p.short}`, text: r.reason || '', time: r.submittedAt, href: `#/managed-events/${p.key}` });
     });
     return list.sort((a, b) => b.time - a.time);
   }
@@ -193,7 +127,7 @@ PSH.model = (function () {
   }
 
   function bookmarks() {
-    try { return JSON.parse(localStorage.getItem('pshik-bookmarks') || '["school"]'); } catch (e) { return []; }
+    try { return JSON.parse(localStorage.getItem('pshik-bookmarks') || '[]'); } catch (e) { return []; }
   }
 
   function toggleBookmark(key) {
@@ -228,7 +162,7 @@ PSH.model = (function () {
   }
 
   return {
-    ORDER_STAGE, datesLabel, programs, announcements, events, eventByKey, items, itemByKey,
+    ORDER_STAGE,
     orderTitle, program, describe, holds, pendingReports, myEnrollments,
     notifications, unreadCount, markRead, readSet, bookmarks, toggleBookmark, name, firstName, joined, peerName, esc,
   };

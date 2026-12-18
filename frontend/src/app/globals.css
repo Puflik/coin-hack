@@ -1,0 +1,47 @@
+/* Сброс стилей уже есть в base.css. */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+:root {
+  --background: var(--cream);
+  --foreground: var(--coffee);
+  --primary: var(--green-dark);
+  --primary-foreground: var(--white);
+  --secondary: var(--light-green);
+  --secondary-foreground: var(--coffee);
+  --muted: var(--cream-2);
+  --muted-foreground: var(--coffee-soft);
+  --accent-foreground: var(--coffee);
+  --card: var(--white);
+  --card-foreground: var(--coffee);
+  --popover: var(--white);
+  --popover-foreground: var(--coffee);
+  --destructive: var(--red);
+  --border: var(--cream-2);
+  --input: var(--coffee-soft);
+  --ring: var(--green-dark);
+  --radius: var(--radius-md);
+}
+
+@theme inline {
+  --font-sans: var(--font);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}

@@ -1,3 +1,4 @@
+import { studentRoutes } from './student-http.mjs';
 import { studentQr, qrOwner, pickupProof, pickupOwner } from './student-qr.mjs';
 import { canIssue, preview, confirmDraft, importLocal } from './issuer-intake.mjs';
 import { verifyMessage } from 'ethers';
@@ -48,11 +49,11 @@ const found = (value) => {
 };
 const studentEvent = ({ created_by, updated_by, ...event }) => event;
 
-export function managementRoutes(app, { data, repo, net, core, payments, events, origin, publicHostAllowed, readCookie, enqueue }) {
+export function managementRoutes(app, { call, data, repo, net, core, payments, events, origin, publicHostAllowed, readCookie, enqueue }) {
   const auth = adminAuth(data, origin, fail);
   const group = {
     public: ['Каталог', null],
-    student: ['Корзина и заказы', 'studentCookie'],
+    student: ['Кабинет студента', 'studentCookie'],
     auth: ['Вход администратора', null],
     admin: ['Администрирование', 'adminCookie'],
     managers: ['Администрирование', 'adminCookie'],
@@ -197,11 +198,14 @@ export function managementRoutes(app, { data, repo, net, core, payments, events,
   });
   route('GET', '/student/events/:id', 'student', 'Мероприятие и моя запись', byId(),
     async (req, _reply, owner) => events.view(found(await data.getEvent(req.params.id)), owner));
-  route('GET', '/student/events/enrollments', 'student', 'Мои мероприятия', {}, async (_req, _reply, owner) => {
-    const [listed, free, snapshot] = await Promise.all([data.listEvents(false), data.freeStudentEnrollments(owner), net.snapshot(owner)]);
+  async function enrollments(owner, snapshot) {
+    const [listed, free] = await Promise.all([data.listEvents(false), data.freeStudentEnrollments(owner)]);
     const ids = new Set(free.map((entry) => entry.event_id));
     return listed.filter((event) => ids.has(event.id) || snapshot.programs[event.chain_program_id]?.my?.role).map(studentEvent);
-  });
+  }
+  studentRoutes({ route, repo, data, net, call, enqueue, enrollments });
+  route('GET', '/student/events/enrollments', 'student', 'Мои мероприятия', {},
+    async (_req, _reply, owner) => enrollments(owner, await net.snapshot(owner)));
   route('PUT', '/student/events/:id/enrollment', 'student', 'Записаться на роль', byId(object({
     role: int(24, 1), raw_transaction: Type.Optional(rawTransaction),
   })), (req, _reply, owner) => enqueue(() => events.enrollment(req.params.id, owner, req.body.role, req.body.raw_transaction)));

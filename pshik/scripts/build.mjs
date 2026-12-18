@@ -46,10 +46,6 @@ fs.copyFileSync(pkgFile('jsqr', 'dist/jsQR.js'), path.join(vendor, 'jsQR.js'));
 fs.copyFileSync(pkgFile('jsqr', 'LICENSE'), path.join(vendor, 'jsQR.LICENSE.txt'));
 fs.copyFileSync(pkgFile('ethers', 'dist/ethers.umd.min.js'), path.join(vendor, 'ethers.umd.min.js'));
 fs.copyFileSync(pkgFile('ethers', 'LICENSE.md'), path.join(vendor, 'ethers.LICENSE.md'));
-fs.copyFileSync(pkgFile('ganache', 'dist/web/ganache.min.js'), path.join(vendor, 'ganache.min.js'));
-const ganacheLicense = pkgFile('ganache', 'dist/web/ganache.min.js.LICENSE.txt');
-fs.copyFileSync(ganacheLicense, path.join(vendor, 'ganache.min.js.LICENSE.txt'));
-
 fs.writeFileSync(path.join(dist, 'contract.json'), JSON.stringify({
   contractName: artifact.contractName, compiler: artifact.compiler, evmVersion: artifact.evmVersion,
   sourceHash: artifact.sourceHash, abi: artifact.abi, bytecode: artifact.bytecode,

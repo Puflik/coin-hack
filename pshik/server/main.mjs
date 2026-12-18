@@ -28,8 +28,8 @@ const port = Number(process.env.PORT || 4184);
 const origin = process.env.PSH_PUBLIC_ORIGIN || 'http://127.0.0.1:' + port;
 const listenHost = process.env.PSH_LISTEN || '127.0.0.1';
 const demoSeed = process.env.PSH_DEMO_SEED === '1';
-const seed = demoSeed ? require('../scripts/demo-seed.cjs') : require('../web/js/seed.js');
-const attendance = require('../web/js/attendance.js');
+const seed = demoSeed ? require('../scripts/demo-seed.cjs') : require('../scripts/seed.cjs');
+const attendance = require('../scripts/attendance.cjs');
 const artifact = await compile();
 const db = await connectDb();
 const { repo } = db;
@@ -47,12 +47,14 @@ try {
   const hasLedger = fs.existsSync(ledgerDir) && fs.readdirSync(ledgerDir).length > 0;
   if (legacy?.meta && !hasLedger) throw Error('Для импорта kv.json нужен соответствующий каталог ledger');
   const storedMode = await repo.getSetting('network_mode');
-  const mode = demoSeed ? 'demo' : 'clean';
   const hasSavedChain = hasIdentity || hasLedger || Boolean(legacy?.meta);
-  if ((storedMode && storedMode !== mode) || (!storedMode && hasSavedChain && !demoSeed)) {
-    throw Error('Выберите исходный режим сети или запустите чистый стенд с отдельной базой и каталогом Ganache.');
+  // Old installations predate network_mode. Keep their on-chain IDs for receipts,
+  // but never publish the demo inventory into a clean or upgraded ledger.
+  const legacyCatalog = !demoSeed && (storedMode === 'legacy' || storedMode === 'demo' || (!storedMode && hasSavedChain));
+  if (demoSeed && storedMode && storedMode !== 'demo') {
+    throw Error('Для тестовых данных нужна отдельная база и каталог Ganache.');
   }
-  await repo.setSetting('network_mode', mode);
+  const mode = demoSeed ? 'demo' : legacyCatalog ? 'legacy' : 'clean';
   const config = loadChainIdentity(data, legacy, artifact);
   await importLegacy(repo, legacy);
   const chainMeta = await repo.getSetting('meta');
@@ -68,8 +70,9 @@ try {
     chain: { chainId: 734903, networkId: 734903, hardfork: 'berlin', time: new Date(config.time) },
     miner: { defaultGasPrice: 0, timestampIncrement: 1 },
   });
-  const net = require('../web/js/network.js').create({
+  const net = require('../scripts/network.cjs').create({
     ethers, artifact, store: repo.store, origin, mnemonic: config.mnemonic, seed,
+    legacyCatalog: legacyCatalog ? require('../scripts/demo-seed.cjs') : undefined,
     attendance, managedPrograms: async () => (await management.listEventPrograms()).map((event) => programDefinition(event, attendance)),
     historyOrders: management.ordersByPaymentHashes,
     request: (method, params) => provider.request({ method, params }),
@@ -79,6 +82,7 @@ try {
   }
   await net.ensureSetup();
   await net.ensureShopPartner();
+  await repo.setSetting('network_mode', mode);
   if (!initialized) await repo.setSetting('chain_ready', true);
   const ledger = agentLedger(net, provider);
   const core = integration({ repo, net, seed, ledger, provider, data:management });

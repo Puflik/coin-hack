@@ -5,7 +5,7 @@ import { reconcile } from './reconciliation.mjs';
 import { reject, validate } from './tool-protocol.mjs';
 import { subject, readThread } from './investigations.mjs';
 import { isReceiptClaim, isUnclearReceiptQuery } from './intent.mjs';
-import attendance from '../../web/js/attendance.js';
+import attendance from '../attendance.cjs';
 
 const hash = text=>createHash('sha256').update(text).digest();
 export function authorize(req,role,env) {
