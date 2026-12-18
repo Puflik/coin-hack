@@ -25,10 +25,12 @@ function Conversation({ address, onAppeal }: { address:string; onAppeal:(topic:s
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [claimText, setClaimText] = useState("");
+  const [claimTopic, setClaimTopic] = useState("other");
+  const [missing, setMissing] = useState(false);
   const [program, setProgram] = useState("");
   const claimId = useRef("");
   const cache = useQueryClient();
-  const events = useQuery({ queryKey:["events"], queryFn:({signal})=>api.events(signal), enabled:!!address && !!claimText });
+  const events = useQuery({ queryKey:["events"], queryFn:({signal})=>api.events(signal), enabled:!!address && !!claimText && claimTopic === "reward" });
   const [context, setContext] = useState<z.infer<typeof reply>["context"]>();
   const transcript = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -42,17 +44,17 @@ function Conversation({ address, onAppeal }: { address:string; onAppeal:(topic:s
       {busy && <p>Проверяю…</p>}
     </div>
     {claimText && <div className="card">
-      <p>Проверить неполученное начисление по вашему обращению?</p>
-      <label className="field">Мероприятие<select className="input" value={program} onChange={e=>setProgram(e.target.value)}>
+      <p>{missing ? "Проверить неполученное начисление по вашему обращению?" : `Создать обращение по теме «${topics[claimTopic]}»?`}</p>
+      {claimTopic === "reward" && <label className="field">Мероприятие<select className="input" value={program} onChange={e=>setProgram(e.target.value)}>
         <option value="">Выберите мероприятие</option>
         {events.data?.map(e=>e.chain_program_id != null && <option key={e.id} value={e.chain_program_id}>{e.title}</option>)}
-      </select></label>
+      </select></label>}
       <Notice error={events.error} retry={events.refetch}/>
-      <button type="button" className="btn btn--soft btn--sm" disabled={!program || busy} onClick={async()=>{
+      <button type="button" className="btn btn--soft btn--sm" disabled={(claimTopic === "reward" && !program) || busy} onClick={async()=>{
         setBusy(true);
         try {
           if (!claimId.current) claimId.current=crypto.randomUUID();
-          const result=await request(path,z.object({id:z.string()}),{method:"POST",body:{text:claimText,topic:"reward",program:Number(program),ref:"",confirmedMissing:true,requestId:claimId.current}});
+          const result=await request(path,z.object({id:z.string()}),{method:"POST",body:{text:claimText,topic:claimTopic,...(claimTopic === "reward" ? {program:Number(program),confirmedMissing:missing} : {}),ref:"",requestId:claimId.current}});
           setLines(prev=>[...prev,{mine:false,text:`Обращение № ${result.id.slice(0,8)} создано. Статус можно проверить во вкладке «Мои обращения».`}]);
           setClaimText("");setProgram("");claimId.current="";await cache.invalidateQueries({queryKey:["appeals",address]});
         } catch {setLines(prev=>[...prev,{mine:false,text:"Не удалось создать обращение. Повторите попытку."}]);}
@@ -73,9 +75,11 @@ function Conversation({ address, onAppeal }: { address:string; onAppeal:(topic:s
         setContext(response.context);
         const route = response.context?.topic;
         let answer = response.answer;
-        if (route === "dispute" && response.context?.dispute_topic === "reward" && response.context?.reward_subject === "missing") {
-          claimId.current=""; setClaimText(question); setProgram("");
-          answer = "Я понял, что начисление не пришло. Выберите мероприятие и подтвердите создание обращения.";
+        if (route === "dispute" && typeof response.context?.dispute_topic === "string" && Object.hasOwn(topics,response.context.dispute_topic)) {
+          const nextTopic=response.context.dispute_topic;
+          const nextMissing=nextTopic === "reward" && response.context?.reward_subject === "missing";
+          claimId.current=""; setClaimText(question); setClaimTopic(nextTopic); setMissing(nextMissing); setProgram("");
+          answer = nextTopic === "reward" ? "Выберите мероприятие и подтвердите создание обращения." : "Подтвердите создание обращения по указанной теме.";
         } else if (route === "dispute" || route === "bot_help") {
           answer = "Нажмите «Подать обращение» под сообщениями, выберите тему и опишите ситуацию. " +
             "Для спора о начислении выберите мероприятие. Результат появится во вкладке «Мои обращения».";

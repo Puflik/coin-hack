@@ -96,7 +96,7 @@ export function integration({ repo, net, seed, ledger, provider, data:management
           }
         }
       }
-      if (confirmedMissing && source === 'site' && topic === 'reward' && program != null && !ref)
+      if (confirmedMissing && ['site','telegram'].includes(source) && topic === 'reward' && program != null && !ref)
         await data.setSetting('claim-confirmed-missing:' + c.id, true);
       if (venue) await linkVenue(data,c,venue);
       await data.saveRequest(owner, source, key, fingerprint, c.id);

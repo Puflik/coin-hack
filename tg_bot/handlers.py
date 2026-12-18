@@ -178,6 +178,8 @@ class Report(StatesGroup):
     topic = State()
     reference = State()
     description = State()
+    ai_event = State()
+    ai_confirm = State()
     clarify = State()
     pending = State()
 
@@ -230,6 +232,8 @@ def create_router(*, has_demo_cases: bool = False, is_pshik: bool = False) -> Ro
         router.message.register(read_report_topic, Report.topic, F.text.in_(TOPIC_BUTTONS))
         router.message.register(prompt_topic, Report.topic)
         router.message.register(read_report_reference, Report.reference)
+    router.message.register(ai_event, Report.ai_event)
+    router.message.register(ai_confirm, Report.ai_confirm)
     router.message.register(retry_report, Report.pending, F.text == RETRY)
     router.message.register(prompt_retry, Report.pending)
     router.message.register(check_recent, Report.clarify, F.text == CHECK_RECENT)
@@ -238,6 +242,8 @@ def create_router(*, has_demo_cases: bool = False, is_pshik: bool = False) -> Ro
     if has_demo_cases or is_pshik:
         router.message.register(read_arbiter_question, Help.active, F.text)
     router.message.register(show_bot_guide, Help.active)
+    if is_pshik:
+        router.message.register(read_arbiter_question, StateFilter(None), F.text)
     router.message.register(show_menu)
     return router
 
@@ -881,10 +887,57 @@ async def read_arbiter_question(
             reply_markup=HELP_MENU,
         )
         return
+    if backend.is_pshik and reply.context and reply.context.topic == "dispute" and reply.context.dispute_topic in TOPICS:
+        topic = reply.context.dispute_topic
+        programs = {}
+        if topic == "reward":
+            try:
+                catalog = await backend.get_report_programs(telegram_user_id=event_from_user.id)
+                programs = program_choices(catalog.items)
+            except BackendError:
+                await message.answer("Не удалось загрузить мероприятия. Попробуйте позже.", reply_markup=HELP_MENU)
+                return
+        missing = topic == "reward" and reply.context.reward_subject == "missing"
+        request_id = f"telegram:{state.key.bot_id}:{message.chat.id}:{message.message_id}"
+        await state.update_data(report={"topic": topic, "confirmedMissing": missing}, programs=programs,
+                                ai_description=question, ai_request_id=request_id)
+        if topic == "reward":
+            await state.set_state(Report.ai_event)
+            menu = ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text=label)] for label in programs] + [[KeyboardButton(text=CANCEL)]], resize_keyboard=True)
+            await message.answer("Выберите мероприятие для обращения.", reply_markup=menu)
+        else:
+            await state.set_state(Report.ai_confirm)
+            await message.answer(f"Создать обращение по теме «{TOPICS[topic]}»?", reply_markup=AI_CONFIRM_MENU)
+        return
     await message.answer(reply.answer)
     if reply.context:
         await state.update_data(arbiter_context=reply.context)
     logger.info("Ответ арбитра в диалоге отправлен.")
+
+
+AI_CONFIRM = "Создать обращение"
+AI_CONFIRM_MENU = ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text=AI_CONFIRM)], [KeyboardButton(text=CANCEL)]], resize_keyboard=True)
+
+
+async def ai_event(message: Message, state: FSMContext) -> None:
+    data = await state.get_data()
+    choice = (message.text or "").strip()
+    if choice not in data.get("programs", {}):
+        await message.answer("Выберите мероприятие кнопкой или нажмите «Отмена».")
+        return
+    await state.update_data(report={**data["report"], "program": data["programs"][choice], "ref": ""})
+    await state.set_state(Report.ai_confirm)
+    prompt = ("Подтвердите, что начисление за выбранное мероприятие не пришло. Создать обращение?"
+              if data["report"].get("confirmedMissing") else "Создать обращение по выбранному мероприятию?")
+    await message.answer(prompt, reply_markup=AI_CONFIRM_MENU)
+
+
+async def ai_confirm(message: Message, state: FSMContext, event_from_user: User, backend: Backend) -> None:
+    if message.text != AI_CONFIRM:
+        await message.answer("Нажмите «Создать обращение» или «Отмена».", reply_markup=AI_CONFIRM_MENU)
+        return
+    data = await state.get_data()
+    await submit_description(message, state, event_from_user, backend, data["ai_description"], data["ai_request_id"])
 
 
 async def read_report(
@@ -1077,7 +1130,7 @@ async def send_report(
     message: Message, state: FSMContext, user: User, backend: Backend, description: str, request_id: str
 ) -> None:
     report = (await state.get_data())["report"]
-    case_options = {key: report[key] for key in ("demo_case", "topic", "ref", "program", "venue") if key in report}
+    case_options = {key: report[key] for key in ("demo_case", "topic", "ref", "program", "venue", "confirmedMissing") if key in report}
     try:
         receipt = await backend.create_report(
             telegram_user_id=user.id, chat_id=message.chat.id, text=description, request_id=request_id,

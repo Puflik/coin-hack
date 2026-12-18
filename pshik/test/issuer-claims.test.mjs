@@ -40,6 +40,7 @@ test('Disputed rewards: arbiter, issuer, manual review and replay protection',
   const actor=await data.bootstrapAdmin('fixture','Fixture',random());
   const env={HACK_COIN_API_TOKEN:random(),PSH_ARBITER_TOKEN:random(),PSH_AUTO_ISSUER:'1',PSH_ARBITER_URL:'http://arbiter:8080'};
   const defaultAuthorization=process.env.PSH_TEST_DEFAULT_AUTH==='1';
+  const telegramClaim=process.env.PSH_TEST_TELEGRAM_CLAIM==='1';
   if(defaultAuthorization) env.PSH_REVIEW_MODE='roles';
   let issuerCheck='clear';
   const responses=[];
@@ -104,9 +105,9 @@ test('Disputed rewards: arbiter, issuer, manual review and replay protection',
     const text=defaultAuthorization?'был на меро 12 числа, ничего не пришло':i===1?'Не учли смену': 'Мне не начислили листики';
     const payload={text,topic:'reward',program,...(defaultAuthorization?{confirmedMissing:true}:{})};
     let id;
-    if (i===2) {
+    if (i===2 || (defaultAuthorization && telegramClaim)) {
       id=(await rest('reports',{...member,...payload},201)).report_id;
-      responses.push('needs_review');
+      if (!defaultAuthorization) responses.push('needs_review');
     } else {
       const result=await post('appeals',payload);
       assert.equal(result.statusCode,200,result.body);

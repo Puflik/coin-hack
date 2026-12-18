@@ -147,6 +147,7 @@ export function createApi({ repo, net, core, ledger, data, env = process.env }) 
         typeof body.ref === 'string' ? body.ref.trim() : body.ref ?? '',
         body.program,
         body.venue && {id:body.venue.id,token:body.venue.token,uid:id},
+        body.confirmedMissing === true,
       );
       return [created ? 201 : 200, { report_id: c.id, status: 'accepted' }];
     }

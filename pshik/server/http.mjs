@@ -233,7 +233,7 @@ export async function buildHttp({ ledger, repo, data, payments, events, net, cor
   addRest('POST', 'agents/:role/tools/:tool', { params: Type.Object({
     role: Type.String({ pattern: '^(arbiter|issuer|auditor)$' }), tool: Type.String({ pattern: '^[a-z_]+$' }),
   }), body: JsonObject });
-  addRest('POST', 'reports', { body: Type.Object({ ...PrivateChat, text: Text, venue: Type.Optional(venue), program: Type.Optional(Integer), topic: Type.Optional(Text), ref: Type.Optional(Type.Union([Text, Type.Null()])) }) });
+  addRest('POST', 'reports', { body: Type.Object({ ...PrivateChat, text: Text, confirmedMissing: Type.Optional(Type.Boolean()), venue: Type.Optional(venue), program: Type.Optional(Integer), topic: Type.Optional(Text), ref: Type.Optional(Type.Union([Text, Type.Null()])) }) });
   // Only the Telegram Login service can attest an identity after OIDC confirmation.
   // Never accept a wallet address or a client-supplied account from the browser.
   app.post('/api/v1/links/confirm', { bodyLimit: 512, onRequest: restHeaders, schema: {

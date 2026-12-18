@@ -382,7 +382,7 @@ class Backend(Protocol):
     async def create_report(
         self, *, telegram_user_id: int, chat_id: int, text: str, request_id: str,
         demo_case: DemoCase | None = None, topic: ReportTopic | None = None, ref: str | None = None,
-        program: int | None = None, venue: dict[str, str] | None = None,
+        program: int | None = None, venue: dict[str, str] | None = None, confirmedMissing: bool = False,
     ) -> ReportReceipt: ...
 
     async def ask_arbiter(
@@ -438,7 +438,7 @@ class StubBackend:
     async def create_report(
         self, *, telegram_user_id: int, chat_id: int, text: str, request_id: str,
         demo_case: DemoCase | None = None, topic: ReportTopic | None = None, ref: str | None = None,
-        program: int | None = None, venue: dict[str, str] | None = None,
+        program: int | None = None, venue: dict[str, str] | None = None, confirmedMissing: bool = False,
     ) -> ReportReceipt:
         return ReportReceipt(report_id="demo", status="accepted")
 
@@ -597,9 +597,11 @@ class HttpBackend:
     async def create_report(
         self, *, telegram_user_id: int, chat_id: int, text: str, request_id: str,
         demo_case: DemoCase | None = None, topic: ReportTopic | None = None, ref: str | None = None,
-        program: int | None = None, venue: dict[str, str] | None = None,
+        program: int | None = None, venue: dict[str, str] | None = None, confirmedMissing: bool = False,
     ) -> ReportReceipt:
         body = {"telegram_user_id": telegram_user_id, "chat_id": chat_id, "text": text}
+        if confirmedMissing:
+            body["confirmedMissing"] = True
         if venue is not None:
             body["venue"] = venue
         if demo_case is not None:
