@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 from aiogram import Bot
 from aiogram.client.session.base import BaseSession
-from aiogram.methods import SendMessage
+from aiogram.methods import SendMessage, SendSticker
 from aiogram.types import Chat, Message, Update, User
 
 from tg_bot.backend import BackendError, BackendUnavailable, History, ReportReceipt, ReportRejected, StubBackend
@@ -16,11 +16,15 @@ class RecordingSession(BaseSession):
     def __init__(self):
         super().__init__()
         self.sent = []
+        self.stickers = []
 
     async def close(self):
         pass
 
     async def make_request(self, bot, method, timeout=None):
+        if isinstance(method, SendSticker):
+            self.stickers.append(method)
+            return
         if not isinstance(method, SendMessage):
             raise AssertionError(f"Unexpected Telegram call: {type(method).__name__}")
         self.sent.append(method)

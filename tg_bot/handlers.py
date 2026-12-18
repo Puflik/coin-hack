@@ -4,7 +4,7 @@ from uuid import UUID
 import logging
 import re
 import unicodedata
-from datetime import timezone
+from datetime import timezone, timedelta
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.enums import ChatType
@@ -248,6 +248,40 @@ def create_router(*, has_demo_cases: bool = False, is_pshik: bool = False) -> Ro
     return router
 
 
+# Sticker file identifiers returned by Telegram for PshikKoin, in set order.
+STICKERS = {
+    "balance": "CAACAgIAAxUAAWsle50Qhw7ffXJ_aOCRL7f7boHEAALhsgACbYFxSNm8BPwvkiZ8PQQ",
+    "created": "CAACAgIAAxUAAWsle51gxTqgqGyqnYp9uKXjVe8mAAKBqQACGv55SAyBzIjDuKf-PQQ",
+    "unavailable": "CAACAgIAAxUAAWsle52tUEqWjh_i37IHCn7ZNntKAALAsgACY295SCiexT0ugSFBPQQ",
+}
+
+
+async def send_status_sticker(message: Message, kind: str) -> None:
+    try:
+        await message.answer_sticker(STICKERS[kind])
+    except TelegramAPIError:
+        logger.warning("Не удалось отправить стикер для %s.", kind)
+
+
+def pack_blocks(blocks: list[str], limit: int = 3800) -> list[str]:
+    messages = []
+    current = ""
+    for block in blocks:
+        while len(block) > limit:
+            if current:
+                messages.append(current)
+                current = ""
+            messages.append(block[:limit])
+            block = block[limit:]
+        if current and len(current) + len(block) + 2 > limit:
+            messages.append(current)
+            current = ""
+        current = current + "\n\n" + block if current else block
+    if current:
+        messages.append(current)
+    return messages
+
+
 async def notifications(message: Message, event_from_user: User, command: CommandObject,
                         backend: Backend, watcher: RewardWatcher | None) -> None:
     if watcher is None:
@@ -419,7 +453,9 @@ async def show_balance(message: Message, event_from_user: User, backend: Backend
             logger.info("Баланс: кошелёк отсутствует.")
             return
         title = "Учебный баланс" if backend.is_demo or balance.demo else "Баланс"
-        await message.answer(f"{title}: {balance.amount} (в койнах).")
+        await message.answer(f"🌿 {title}: {balance.amount} PSH")
+        if backend.is_pshik:
+            await send_status_sticker(message, "balance")
         logger.info("Баланс отправлен.")
 
 
@@ -444,16 +480,19 @@ async def show_history(message: Message, event_from_user: User, backend: Backend
             await message.answer(f"{title}: операций пока нет.")
             logger.info("История: операций пока нет.")
             return
-        lines = [f"{title} · время UTC"]
+        blocks = [f"📋 {title}\nВремя указано по Екатеринбургу"]
+        local = timezone(timedelta(hours=5))
         for item in history.items:
-            occurred_at = item.occurred_at.astimezone(timezone.utc)
+            occurred_at = item.occurred_at.astimezone(local)
             description = " ".join(item.description.split())
-            lines.append(f"{occurred_at:%d.%m.%Y %H:%M} · {item.amount:+d} · {description}")
+            block = f"{'🟢' if item.amount >= 0 else '🔴'} {item.amount:+d} PSH · {description}\n{occurred_at:%d.%m.%Y %H:%M}"
             if counterparty := item.counterparty_name or item.counterparty:
-                lines.append(f"Участник: {counterparty}")
+                block += f"\nУчастник: {counterparty}"
             if item.tx:
-                lines.append(f"Операция: {item.tx}")
-        await message.answer("\n".join(lines))
+                block += f"\nОперация: {item.tx}"
+            blocks.append(block)
+        for chunk in pack_blocks(blocks):
+            await message.answer(chunk)
         logger.info("История отправлена.")
 
 
@@ -530,14 +569,12 @@ async def show_reports(message: Message, event_from_user: User, backend: Backend
         return
 
     title = "Учебные обращения" if reports.demo else "Мои обращения"
-    blocks = [f"{title} · страница {number}" if index else f"{title} · последние {REPORTS_LIMIT}"]
+    blocks = [f"📬 {title} · страница {number}" if index else f"📬 {title} · последние {REPORTS_LIMIT}"]
     for report in reports.items:
         status = REPORT_STATUSES[report.status]
         if report.status in {"approved", "already_paid"} and report.amount is not None:
             status += f" {report.amount} PSH"
-        block = f"№ {report.report_id} · {status}"
-        if report.topic:
-            block += f"\n{TOPICS.get(report.topic, report.topic)}"
+        block = f"📌 {TOPICS.get(report.topic, report.topic) if report.topic else 'Обращение'}\nСтатус: {status}\nНомер: {report.report_id}"
         details = [
             report.created_at.astimezone(timezone.utc).strftime("%d.%m.%Y %H:%M UTC") if report.created_at else "",
             report.ref if report.ref and report.ref.lower() != (report.tx or "").lower() else "",
@@ -555,7 +592,7 @@ async def show_reports(message: Message, event_from_user: User, backend: Backend
         if report.tx and report.status in {"approved", "already_paid"}:
             block += f"\nКвитанция · {report.tx}"
         if report.text:
-            block += "\n" + (report.text if len(report.text) <= 200 else report.text[:199] + "…")
+            block += "\nОписание: " + (report.text if len(report.text) <= 200 else report.text[:199] + "…")
         if report.status in {"waiting_member", "in_review", "needs_review"} and (question := clarification(report)):
             block += "\n" + question
         if report.evidence_note:
@@ -572,14 +609,8 @@ async def show_reports(message: Message, event_from_user: User, backend: Backend
         blocks.append(block)
     if backend.is_pshik and reports.more and index < 9998:
         blocks.append(f"Более ранние обращения — /reports {index + 2}")
-    page = blocks[0]
-    for block in blocks[1:]:
-        if len(page) + len(block) + 2 > 4000:
-            await message.answer(page)
-            page = block
-        else:
-            page += "\n\n" + block
-    await message.answer(page)
+    for chunk in pack_blocks(blocks):
+        await message.answer(chunk)
     if backend.is_pshik:
         await offer_venues(message, reports.items)
         await offer_receipts(message, reports.items)
@@ -886,6 +917,8 @@ async def read_arbiter_question(
             "Сейчас арбитр недоступен. Справку и форму обращения можно открыть кнопками ниже.",
             reply_markup=HELP_MENU,
         )
+        if backend.is_pshik:
+            await send_status_sticker(message, "unavailable")
         return
     if backend.is_pshik and reply.context and reply.context.topic == "dispute" and reply.context.dispute_topic in TOPICS:
         topic = reply.context.dispute_topic
@@ -1183,6 +1216,8 @@ async def send_report(
                     result = report_outcome(accepted)
             text += "\n" + (result or "Проверить статус можно в разделе «Мои обращения».")
     await message.answer(text, reply_markup=MENU)
+    if backend.is_pshik:
+        await send_status_sticker(message, "created")
     if accepted:
         await offer_venues(message, [accepted])
         hint = None

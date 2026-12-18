@@ -198,7 +198,7 @@ export function integration({ repo, net, seed, ledger, provider, data:management
     });
   }
 
-  async function askArbiter(path, body, timeout = 32000) {
+  async function askArbiter(path, body, timeout = 45000) {
     // A standalone conversation service must never enable the review queue.
     const chat = path === '/internal/pshik/chat' && !!env.PSH_CHAT_URL;
     const url = chat ? env.PSH_CHAT_URL : env.PSH_ARBITER_URL;

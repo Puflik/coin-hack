@@ -144,7 +144,7 @@ class Settings:
         except ValueError:
             raise StartupError(server_url_error) from None
         try:
-            server_timeout = int(os.environ.get("HACK_COIN_API_TIMEOUT", "40" if mode == "pshik" else "5"))
+            server_timeout = int(os.environ.get("HACK_COIN_API_TIMEOUT", "55" if mode == "pshik" else "5"))
             if not 1 <= server_timeout <= 120:
                 raise ValueError
         except ValueError:
