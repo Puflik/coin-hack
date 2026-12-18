@@ -3,7 +3,7 @@ import { registrationHistory } from './registration-history.mjs';
 import { diagnose, explainAttendance } from './evidence.mjs';
 import { createHash } from 'node:crypto';
 import { disputeQuestion, isReceiptClaim, subjectOf } from './intent.mjs';
-import attendance from '../../web/js/attendance.js';
+import attendance from '../attendance.cjs';
 import { publication } from './funding.mjs';
 
 function signed(net,r) {

@@ -3,7 +3,7 @@
 import { inspect, inspectReceiptClaim, participantCase } from './analysis.mjs';
 import { isReceiptClaim, isUnclearReceiptQuery } from './intent.mjs';
 import { confirmedMissing, readThread, subject } from './investigations.mjs';
-import attendance from '../../web/js/attendance.js';
+import attendance from '../attendance.cjs';
 
 export function eligibleReward(r, evidence, facts) {
   return r.status === 'pending' && !facts.flags.length && !facts.payments?.confirmed &&

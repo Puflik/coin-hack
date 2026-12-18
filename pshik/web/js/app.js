@@ -20,11 +20,9 @@ window.PSH = window.PSH || {};
     { re: /^#\/activity$/, screen: 'activity' },
     { re: /^#\/activity\/([^/]+)$/, screen: 'receipt', key: 'id' },
     { re: /^#\/events$/, screen: 'events' },
-    { re: /^#\/events\/([^/]+)$/, screen: 'event', key: 'id' },
     { re: /^#\/(?:catalog|shop)$/, screen: 'shop' },
     { re: /^#\/(?:catalog|shop)\/product\/([^/]+)$/, screen: 'shopProduct', key: 'id' },
     { re: /^#\/(?:catalog|shop)\/cart$/, screen: 'shopCart' },
-    { re: /^#\/catalog\/([^/]+)$/, screen: 'product', key: 'id' },
     { re: /^#\/managed-events\/([^/]+)$/, screen: 'managedEvent', key: 'id' },
     { re: /^#\/(?:shop\/)?orders$/, screen: 'shopOrders' },
     { re: /^#\/orders\/(\d+)$/, screen: 'order', key: 'id' },
@@ -34,8 +32,6 @@ window.PSH = window.PSH || {};
     { re: /^#\/profile$/, screen: 'profile' },
     { re: /^#\/inbox$/, screen: 'inbox' },
     { re: /^#\/support$/, screen: 'support' },
-    { re: /^#\/operator$/, screen: 'operator' },
-    { re: /^#\/operator\/([^/]+)$/, screen: 'operator', key: 'id' },
     { re: /^#\/about$/, screen: 'about' },
   ];
 

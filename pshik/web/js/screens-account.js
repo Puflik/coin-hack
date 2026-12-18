@@ -183,7 +183,6 @@ PSH.uiState = PSH.uiState || {};
         ['#/activity', 'doc', 'История операций', `${s.history.length} записей`],
         ['#/inbox', 'bell', 'Уведомления', M.unreadCount() ? `${M.unreadCount()} новых` : 'всё прочитано'],
         ['#/support', 'info', 'Поддержка', 'обращения и споры'],
-        ['#/operator', 'users', 'Кабинет демо-ролей', 'организатор, партнёр, совет'],
         ['#/about', 'shield', 'Как устроена сеть', 'контракт, роли, данные'],
       ];
       return `<div class="page page-enter">
@@ -206,7 +205,7 @@ PSH.uiState = PSH.uiState || {};
             <div class="kv">
               <div class="kv-row"><dt>Адрес кошелька</dt><dd><button class="linklike hash" data-action="copy-text" data-text="${esc(me.address)}">${esc(fmt.short(me.address))} ${icon('copy', 'icon--sm')}</button></dd></div>
               <div class="kv-row"><dt>Номер участника</dt><dd><code class="hash">${esc(fmt.hash(me.memberId))}</code></dd></div>
-              <div class="kv-row"><dt>Сеть</dt><dd>${esc(PSH.seed.networkName)} · ${s.chainId}</dd></div>
+              <div class="kv-row"><dt>Сеть</dt><dd>Пшик · ${s.chainId}</dd></div>
             </div>
           </div>
           <div class="card mt-4" data-telegram-status aria-live="polite">Проверяем Telegram…</div>
@@ -297,8 +296,6 @@ PSH.uiState = PSH.uiState || {};
     });
     if (!ok) return;
     await PSH.node.call('logout');
-    PSH.uiState.opView = null;
-    PSH.uiState.opError = null;
     PSH.wallet.forget();
     await PSH.refresh();
     location.hash = '#/';
@@ -360,7 +357,7 @@ PSH.uiState = PSH.uiState || {};
               <div class="field"><label class="field__label" for="ap-topic">Тема</label>
                 <select class="input" id="ap-topic">${Object.entries(TOPICS).map(([k, v]) => `<option value="${k}" ${q.topic === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
               <div class="field"><label class="field__label" for="ap-program">Мероприятие (для спора о начислении)</label>
-                <select class="input" id="ap-program"><option value="">Выберите мероприятие</option>${(snap()?.programs || []).filter((p) => p.title).map((p) => `<option value="${p.id}">${esc(p.title)}</option>`).join('')}</select></div>
+                <select class="input" id="ap-program"><option value="">Выберите мероприятие</option>${(snap()?.programs || []).filter((p) => p.managed).map((p) => `<option value="${p.id}">${esc(p.title)}</option>`).join('')}</select></div>
               <div class="field"><label class="field__label" for="ap-ref">Операция или заказ</label>
                 <input class="input" id="ap-ref" value="${esc(q.ref || '')}" placeholder="хеш операции, номер заказа"></div>
               <div class="field"><label class="field__label" for="ap-text">Что произошло</label>

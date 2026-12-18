@@ -1,7 +1,7 @@
 // Server-only adapter. Only look up an already recorded payment. No RPC
 // method, URL, transaction id or contract address comes from the complaint.
 import { ethers } from 'ethers';
-import attendance from '../../web/js/attendance.js';
+import attendance from '../attendance.cjs';
 
 export function createRewardProofReader(net, request) {
   const iface = new ethers.Interface(net.abi);

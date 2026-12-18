@@ -1,6 +1,6 @@
 // Only the server constructs these readers. Never spread a complaint or model
 // response into sources. Independent records are optional, not inferred.
-import attendance from '../../web/js/attendance.js';
+import attendance from '../attendance.cjs';
 import { digest, inspect, participantCase, revisionOf } from './analysis.mjs';
 import { subject as loadClaim } from './investigations.mjs';
 import { explainAttendance } from './evidence.mjs';

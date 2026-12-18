@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 
 const require = createRequire(import.meta.url);
-const A = require('../web/js/attendance.js');
+const A = require('../scripts/attendance.cjs');
 const seed = require('../scripts/demo-seed.cjs');
 
 const base = A.dayStart(Date.UTC(2026, 11, 2, 5) / 1000); // 2 декабря 2026, полночь Екатеринбурга

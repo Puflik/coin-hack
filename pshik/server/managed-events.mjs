@@ -31,7 +31,7 @@ export function programDefinition(event, attendance) {
     seats[index + 1] = role.seats;
   });
   return {
-    id: event.chain_program_id, key: event.id, title: event.title, sessions: eventSessions(event, attendance), rate, seats,
+    id: event.chain_program_id, key: event.id, title: event.title, roleNames: [null, ...event.roles.map((role) => role.name)], sessions: eventSessions(event, attendance), rate, seats,
     acceptsReports: ['published', 'closed'].includes(event.status) && !event.chain_pending,
   };
 }

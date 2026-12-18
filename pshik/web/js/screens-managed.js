@@ -55,7 +55,9 @@
   const eventCard = (event) => `<article class="card">
     ${photo(event.photo_url)}<h3><a href="#/managed-events/${esc(event.id)}">${esc(event.title)}</a></h3>
     <p>${date(event.starts_at)} · ${esc(event.location)}</p>
-    ${event.chain_program_id == null ? '' : '<p class="small">С наградой PSH</p>'}</article>`;
+    ${event.chain_program_id == null ? '' : '<p class="small">С наградой PSH</p>'}
+    <button class="btn btn--soft btn--sm" data-action="toggle-bookmark" data-key="${esc(event.id)}">
+      ${PSH.model.bookmarks().includes(event.id) ? 'В закладках' : 'Сохранить'}</button></article>`;
 
   PSH.screens.home.mount = (root) => {
     const mountCards = async (selector, path, render, empty) => {
@@ -267,13 +269,12 @@
     render: () => page('Мои заказы'),
     mount(root) {
       load(root, () => api('/student/orders'), (orders) => {
-        const products = PSH.model.items();
         const chainStatuses = { 1: 'paid', 2: 'issued', 3: 'refunded' };
         const entries = [
           ...orders.map((order) => ({ status: order.picked_up_at ? 'issued' : order.status, time: Date.parse(order.created_at), card: () => shopOrderCard(order) })),
           ...PSH.store.snap.orders.map((order) => ({
             status: chainStatuses[order.stage], time: order.created * 1000,
-            card: () => PSH.comp.chainOrderCard(order, products[order.item]),
+            card: () => PSH.comp.chainOrderCard(order),
           })),
         ];
         const visible = entries.filter((entry) => orderFilter === 'all' || entry.status === orderFilter).sort((a, b) => b.time - a.time);
@@ -309,16 +310,21 @@
 
   PSH.loadManagedEvents = async (target, filter) => {
     try {
-      if (filter === 'mine' && !PSH.model.joined()) return;
+      if (filter === 'mine' && !PSH.model.joined()) {
+        target.innerHTML = link('#/login', 'Войдите для просмотра записей');
+        return;
+      }
       const source = await api(filter === 'mine' ? '/student/events/enrollments' : '/events');
       const now = Date.now();
+      const saved = new Set(PSH.model.bookmarks());
       const events = source.filter((event) => {
+        if (filter === 'saved') return saved.has(event.id);
         if (filter === 'rewarded') return event.chain_program_id != null;
         if (filter === 'week') return Date.parse(event.starts_at) < now + 7 * 86400 * 1000 && Date.parse(event.ends_at) > now;
         return true;
       });
       if (target.isConnected && events.length) target.innerHTML = `<div class="masonry mt-4 mb-4">${events.map(eventCard).join('')}</div>`;
-      if (target.isConnected && events.length) target.parentElement.querySelector('[data-legacy-events-empty]')?.remove();
+      if (target.isConnected && !events.length) target.innerHTML = '<p class="card">По этому фильтру событий нет.</p>';
     } catch (error) { if (target.isConnected) setError(target, error); }
   };
 

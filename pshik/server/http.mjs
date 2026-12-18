@@ -9,6 +9,7 @@ import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import { authorize } from '../scripts/agents/tools.mjs';
 import { createApi } from '../scripts/api.mjs';
+import { fail } from './management-db.mjs';
 import { managementRoutes } from './management-http.mjs';
 
 const JsonObject = Type.Record(Type.String(), Type.Unknown());
@@ -43,7 +44,7 @@ const types = {
 };
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const readCookie = (req) => /(?:^|; *)pshik_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
-const reject = (message) => { throw Error(message); };
+const reject = (message, status = 422) => fail(status, 'request_rejected', message);
 const publicCalls = new Set(['challenge', 'status', 'nonce', 'reportMessage']);
 const loginName = (value) => {
   if (typeof value !== 'string' || !/^[a-z0-9_.-]{3,48}$/i.test(value)) reject('Логин должен содержать 3–48 латинских букв, цифр или знаков . _ -');
@@ -74,7 +75,7 @@ export async function buildHttp({ ledger, repo, data, payments, events, net, cor
     },
   });
   await app.register(swaggerUi, { routePrefix: '/docs', staticCSP: true });
-  managementRoutes(app, { data, repo, net, core, payments, events, enqueue, origin, publicHostAllowed, readCookie });
+  managementRoutes(app, { call, data, repo, net, core, payments, events, enqueue, origin, publicHostAllowed, readCookie });
   app.get('/admin', { schema: { hide: true } }, (_req, reply) => reply.redirect('/admin/'));
 
   async function grant(req, reply, address) {
@@ -98,20 +99,27 @@ export async function buildHttp({ ledger, repo, data, payments, events, net, cor
     }
     if (method === 'account') {
       const account = await repo.getAccount(loginName(p.login));
-      if (!account || !timingSafeEqual(Buffer.from(account.proof, 'hex'), Buffer.from(digest(p.proof), 'hex'))) reject('Неверный логин или пароль');
+      if (!account || !timingSafeEqual(Buffer.from(account.proof, 'hex'), Buffer.from(digest(p.proof), 'hex'))) reject('Неверный логин или пароль', 401);
       return { keystore: account.keystore };
     }
     if (method === 'join') {
+      if (!ethers.isAddress(p.address)) reject('Проверьте адрес кошелька');
       const address = ethers.getAddress(p.address);
       let login;
       if (p.login) {
         login = loginName(p.login);
-        if (await repo.getAccount(login) || await repo.accountForWallet(address)) reject('Логин или кошелёк уже зарегистрирован');
-        if (!p.proof || !p.keystore || !ethers.isKeystoreJson(p.keystore) || ethers.getAddress(JSON.parse(p.keystore).address) !== address) reject('Некорректная копия кошелька');
+        if (await repo.getAccount(login) || await repo.accountForWallet(address)) reject('Логин или кошелёк уже зарегистрирован', 409);
+        const keyAddress = p.keystore && ethers.isKeystoreJson(p.keystore) && JSON.parse(p.keystore).address;
+        if (!p.proof || !ethers.isAddress(keyAddress) || ethers.getAddress(keyAddress) !== address) reject('Некорректная копия кошелька');
       }
       const existing = await repo.getProfile(address);
       if (!existing && !login) reject('Для нового кошелька укажите логин при регистрации');
-      const result = await net.join({ ...p, name: existing?.name || p.name, group: existing?.group ?? p.group });
+      const result = await net.join({ ...p, name: existing?.name || p.name, group: existing?.group ?? p.group })
+        .catch(error => {
+          if (error.code === 'INVALID_ARGUMENT') reject('Проверьте подпись');
+          if (error.message.startsWith('Запрос подписи') || error.message.startsWith('Подпись не')) reject(error.message);
+          throw error;
+        });
       if (login) await repo.saveAccount(login, address, digest(p.proof), p.keystore);
       await grant(req, reply, address);
       return result;

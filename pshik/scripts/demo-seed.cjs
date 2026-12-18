@@ -1,5 +1,5 @@
 // Демо-данные старой альфы для автоматических тестов.
-const defaults = require('../web/js/seed.js');
+const defaults = require('./seed.cjs');
 
   const programs = [
     {
@@ -158,10 +158,6 @@ const defaults = require('../web/js/seed.js');
 module.exports = {
   ...defaults,
   welcome: 164,
-    peers: [
-      { name: 'Кристина Шевченко', short: 'Кристина Ш.', group: 'ИСТб-2403', grant: 300 },
-      { name: 'Артём Волков', short: 'Артём В.', group: 'ИСТб-2401', grant: 300 },
-    ],
   programs,
   announcements,
   items,
