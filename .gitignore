@@ -5,3 +5,7 @@
 __pycache__/
 *.py[cod]
 node_modules
+
+# Local Windows deployment secrets
+deploy/windows-pc/runtime.env
+deploy/windows-pc/runtime.env.backup-*
