@@ -9,6 +9,7 @@ import ganache from 'ganache';
 import { compile } from '../scripts/compile.mjs';
 import { integration } from '../scripts/integration.mjs';
 import { connectDb } from './db.mjs';
+import { agentLedger } from '../scripts/agents/ledger.mjs';
 import { buildHttp } from './http.mjs';
 import { managementDb } from './management-db.mjs';
 import { bootstrapConfiguredAdmin } from './admin-auth.mjs';
@@ -26,7 +27,8 @@ const data = path.resolve(process.env.PSH_LOCAL_DATA || path.join(process.env.LO
 const port = Number(process.env.PORT || 4184);
 const origin = process.env.PSH_PUBLIC_ORIGIN || 'http://127.0.0.1:' + port;
 const listenHost = process.env.PSH_LISTEN || '127.0.0.1';
-const seed = require('../web/js/seed.js');
+const demoSeed = process.env.PSH_DEMO_SEED === '1';
+const seed = demoSeed ? require('../scripts/demo-seed.cjs') : require('../web/js/seed.js');
 const attendance = require('../web/js/attendance.js');
 const artifact = await compile();
 const db = await connectDb();
@@ -41,9 +43,16 @@ try {
   const imported = await repo.getSetting('legacy_imported');
   const hasIdentity = fs.existsSync(path.join(data, 'chain-identity.json'));
   const legacy = !imported || !hasIdentity ? readLegacy(data) : undefined;
-  const ledger = path.join(data, 'ledger');
-  const hasLedger = fs.existsSync(ledger) && fs.readdirSync(ledger).length > 0;
+  const ledgerDir = path.join(data, 'ledger');
+  const hasLedger = fs.existsSync(ledgerDir) && fs.readdirSync(ledgerDir).length > 0;
   if (legacy?.meta && !hasLedger) throw Error('Для импорта kv.json нужен соответствующий каталог ledger');
+  const storedMode = await repo.getSetting('network_mode');
+  const mode = demoSeed ? 'demo' : 'clean';
+  const hasSavedChain = hasIdentity || hasLedger || Boolean(legacy?.meta);
+  if ((storedMode && storedMode !== mode) || (!storedMode && hasSavedChain && !demoSeed)) {
+    throw Error('Выберите исходный режим сети или запустите чистый стенд с отдельной базой и каталогом Ganache.');
+  }
+  await repo.setSetting('network_mode', mode);
   const config = loadChainIdentity(data, legacy, artifact);
   await importLegacy(repo, legacy);
   const chainMeta = await repo.getSetting('meta');
@@ -53,7 +62,7 @@ try {
   if (initialized && !hasLedger) throw Error('PostgreSQL содержит данные сети. Восстановите соответствующий каталог ledger');
   if (!initialized && !bootstrapping) await repo.setSetting('chain_bootstrap', true);
   provider = ganache.provider({
-    database: { dbPath: ledger },
+    database: { dbPath: ledgerDir },
     logging: { quiet: true },
     wallet: { mnemonic: config.mnemonic, totalAccounts: 8 },
     chain: { chainId: 734903, networkId: 734903, hardfork: 'berlin', time: new Date(config.time) },
@@ -71,10 +80,11 @@ try {
   await net.ensureSetup();
   await net.ensureShopPartner();
   if (!initialized) await repo.setSetting('chain_ready', true);
-  const core = integration({ repo, net, seed });
+  const ledger = agentLedger(net, provider);
+  const core = integration({ repo, net, seed, ledger, provider, data:management });
   const payments = shopPayments(management, net);
   const events = managedEvents({ data: management, repo, net, core, attendance, seedCount: seed.programs.length });
-  server = await buildHttp({ repo, data: management, payments, events, net, core, root, origin, listenHost, port,
+  server = await buildHttp({ ledger, repo, data: management, payments, events, net, core, root, origin, listenHost, port,
     logger: { level: process.env.LOG_LEVEL || 'warn' } });
   await server.app.listen({ port, host: listenHost });
 
@@ -96,6 +106,8 @@ try {
   const timers = [
     periodic(core.runReview, 1000),
     periodic(() => server.enqueue(() => core.recoverPayouts((error, id) => server.app.log.warn({ err: error, id }, 'Выплата ожидает сверки'))), 15000),
+    periodic(() => server.enqueue(() => core.reconcileClaims((_error,id) =>
+      server.app.log.warn({id}, 'Повторная сверка обращения отложена'))), 15000),
     periodic(repo.purgeExpiredLogin, 60000),
     periodic(management.purgeExpired, 60000),
     periodic(() => server.enqueue(payments.recover), 5000),

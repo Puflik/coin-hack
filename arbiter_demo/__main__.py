@@ -49,6 +49,10 @@ class Settings:
     requests_per_minute: int = 0
     local_url: URL | None = None
     pshik_token: str = ""
+    fallback_url: URL | None = None
+    fallback_model: str = ""
+    fallback_key: str = ""
+    chat_token: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -59,9 +63,12 @@ class Settings:
         pshik_token = os.environ.get("PSH_ARBITER_TOKEN", "").strip()
         if pshik_token and (len(pshik_token) < 32 or pshik_token in {api_token, admin_token}):
             raise StartupError("PSH_ARBITER_TOKEN должен содержать не менее 32 символов и отличаться от других токенов.")
+        chat_token = os.environ.get("PSH_CHAT_TOKEN", "").strip()
+        if chat_token and (len(chat_token) < 32 or chat_token in {api_token, admin_token, pshik_token}):
+            raise StartupError("Для PSH_CHAT_TOKEN нужен отдельный ключ длиной не менее 32 символов.")
         mode = os.environ.get("HACK_COIN_ARBITER", "stub")
         if mode == "stub":
-            return cls(api_token, admin_token, mode, pshik_token=pshik_token)
+            return cls(api_token, admin_token, mode, pshik_token=pshik_token, chat_token=chat_token)
         local_url = None
         if mode == "gigachat":
             credentials = required_env("GIGACHAT_CREDENTIALS")
@@ -81,15 +88,25 @@ class Settings:
                 raise StartupError("Укажите в LOCAL_LLM_URL базовый адрес HTTP(S) с путём /v1.")
         else:
             raise StartupError("В HACK_COIN_ARBITER укажите stub, gigachat, cloudru или local.")
+        fallback = None
+        if mode == "local" and os.getenv("LOCAL_LLM_FALLBACK_URL", "").strip():
+            fallback = URL(required_env("LOCAL_LLM_FALLBACK_URL"))
+            if (fallback.scheme not in {"http", "https"} or not fallback.host or fallback.user is not None
+                    or fallback.query_string or fallback.fragment or not fallback.path.rstrip("/").endswith("/v1")
+                    or fallback == local_url):
+                raise StartupError("Проверьте адрес резервной модели LOCAL_LLM_FALLBACK_URL.")
+        prefix = {"local": "LOCAL_LLM", "gigachat": "GIGACHAT", "cloudru": "CLOUDRU"}[mode]
         return cls(
             api_token, admin_token, mode, credentials,
             os.environ.get("GIGACHAT_SCOPE", "GIGACHAT_API_PERS"),
             model,
-            concurrency=integer_env("GIGACHAT_CONCURRENCY", 1, 1, 100),
-            queue_size=integer_env("GIGACHAT_QUEUE_SIZE", 16, 0, 1000),
-            requests_per_minute=integer_env("GIGACHAT_REQUESTS_PER_MINUTE", 0, 0, 10000),
-            local_url=local_url,
-            pshik_token=pshik_token,
+            concurrency=integer_env(prefix + "_CONCURRENCY", 1, 1, 100),
+            queue_size=integer_env(prefix + "_QUEUE_SIZE", 16, 0, 1000),
+            requests_per_minute=integer_env(prefix + "_REQUESTS_PER_MINUTE", 2 if mode == "gigachat" else 0, 0, 10000),
+            local_url=local_url, fallback_url=fallback,
+            fallback_model=os.getenv("LOCAL_LLM_FALLBACK_MODEL") or model,
+            fallback_key=os.getenv("LOCAL_LLM_FALLBACK_API_KEY", "").strip(),
+            pshik_token=pshik_token, chat_token=chat_token,
         )
 
 
@@ -109,7 +126,8 @@ def gigachat_tls() -> ssl.SSLContext:
 
 
 async def configured_app(settings: Settings) -> web.Application:
-    options = dict(api_token=settings.api_token, admin_token=settings.admin_token, pshik_token=settings.pshik_token)
+    options = dict(api_token=settings.api_token, admin_token=settings.admin_token, pshik_token=settings.pshik_token,
+                   chat_token=settings.chat_token)
     if settings.mode == "stub":
         return create_app(StubArbiter(), **options)
 
@@ -123,6 +141,9 @@ async def configured_app(settings: Settings) -> web.Application:
         arbiter = CloudRuArbiter(session, settings.credentials, settings.model, queue=queue)
     elif settings.local_url is not None:
         arbiter = LocalArbiter(session, settings.local_url, settings.credentials, settings.model, queue=queue)
+        if settings.fallback_url:
+            arbiter.fallback = LocalArbiter(session, settings.fallback_url, settings.fallback_key,
+                                            settings.fallback_model, queue=queue)
     else:
         arbiter = GigaChatArbiter(session, settings.credentials, settings.scope, settings.model, queue=queue)
     app = create_app(arbiter, **options)

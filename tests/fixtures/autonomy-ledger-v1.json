@@ -1,0 +1,6 @@
+[
+  {"id":"D10","ledger":[{"transaction":0,"amount":8,"minutes":120}],"expected":"open"},
+  {"id":"D11","ledger":[{"transaction":0,"amount":5,"minutes":60},{"transaction":1,"amount":5,"minutes":60}],"expected":"open"},
+  {"id":"D14","ledger":[{"transaction":0,"amount":9,"minutes":90}],"expected":"receipt"},
+  {"id":"D15","ledger":[{"transaction":0,"amount":9,"minutes":90}],"expected":"receipt"}
+]

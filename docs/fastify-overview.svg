@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1016" viewBox="0 0 1280 1016" role="img" aria-labelledby="title description">
+  <title id="title">Пшик. Серверная архитектура с Telegram и тремя агентами</title>
+  <desc id="description">Клиенты обращаются к Fastify через HTTP. PostgreSQL хранит прикладные записи. Ganache встроен в процесс Node.js и исполняет контракт LeafEconomy. Только штатный путь одобрения может провести выплату.</desc>
+  <defs>
+    <style>
+      text {font-family:"DejaVu Sans",sans-serif;text-anchor:middle;fill:#edf5ff;font-size:19px}
+      .left {text-anchor:start}
+      .h {font-size:30px;font-weight:bold}
+      .title {font-size:21px;font-weight:bold}
+      .meta {font-size:16px;fill:#b5c7dd}
+      .small {font-size:15px;fill:#c0d2e8}
+      .tag {font-size:15px;fill:#76dacc;font-weight:bold;letter-spacing:1.5px}
+      .box {fill:#0a3156;stroke:#24527d;stroke-width:1.5}
+      .new {fill:#0b373d;stroke:#28716f;stroke-width:1.5}
+      .optional {fill:#171f2d;stroke:#8b9bb1;stroke-width:1.5;stroke-dasharray:6 6}
+      .arrow {fill:none;stroke:#91a9c5;stroke-width:2;marker-end:url(#down)}
+    </style>
+    <marker id="down" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#91a9c5"/></marker>
+  </defs>
+  <rect width="1280" height="1016" rx="22" fill="#101620"/>
+  <text x="40" y="52" class="h left">Пшик · серверная архитектура</text>
+  <text x="40" y="84" class="meta left">Fastify и PostgreSQL 17  /  Ветка integration/fastify-tg-ai  /  14 декабря 2026</text>
+  <rect x="40" y="118" width="345" height="100" rx="16" class="box"/>
+  <text x="212" y="158" class="title">Браузер</text>
+  <text x="212" y="190" class="meta">Студент или администратор</text>
+  <rect x="405" y="118" width="345" height="100" rx="16" class="new"/>
+  <text x="577" y="158" class="title">Telegram · aiogram</text>
+  <text x="577" y="190" class="meta">Участник и организатор</text>
+  <rect x="770" y="118" width="470" height="100" rx="16" class="new"/>
+  <text x="1005" y="158" class="title">Арбитр · Эмитент · Аудитор</text>
+  <text x="1005" y="190" class="meta">Фоновые процессы с разными ключами</text>
+  <path d="M212 218V340" class="arrow"/>
+  <path d="M577 218V340" class="arrow"/>
+  <path d="M1005 218V340" class="arrow"/>
+  <rect x="88" y="240" width="248" height="36" rx="12" fill="#182436"/>
+  <text x="212" y="264" class="meta">HTTP · /api и /api/v1</text>
+  <rect x="440" y="240" width="274" height="36" rx="12" fill="#182436"/>
+  <text x="577" y="264" class="meta">HTTP · /api/v1</text>
+  <rect x="824" y="240" width="362" height="36" rx="12" fill="#182436"/>
+  <text x="1005" y="264" class="meta">HTTP · /api/v1/agents/:role/tools/:tool</text>
+  <path d="M40 315Q40 296 59 296H1221Q1240 296 1240 315V882Q1240 902 1221 902H603Q583 902 583 882V624H59Q40 624 40 605Z" fill="#142438" stroke="#385270" stroke-width="2"/>
+  <text x="251" y="325" class="tag left">СЕРВЕР NODE.JS</text>
+  <path d="M212 296V344" class="arrow"/>
+  <path d="M577 296V344" class="arrow"/>
+  <path d="M1005 296V344" class="arrow"/>
+  <rect x="64" y="346" width="1152" height="93" rx="15" class="box"/>
+  <text x="640" y="384" class="title">Fastify · HTTP API</text>
+  <text x="640" y="414" class="meta">Проверка сессии, служебного ключа, роли и аргументов</text>
+  <path d="M304 439V482" class="arrow"/>
+  <path d="M910 439V482" class="arrow"/>
+  <rect x="64" y="484" width="480" height="110" rx="15" class="box"/>
+  <text x="304" y="523" class="title">Прикладные модули</text>
+  <text x="304" y="554" class="meta">Аккаунты, мероприятия, товары, заказы,</text>
+  <text x="304" y="577" class="meta">табели, обращения и их версии</text>
+  <rect x="608" y="484" width="608" height="110" rx="15" class="box"/>
+  <text x="912" y="523" class="title">Сетевой модуль и чтение квитанций</text>
+  <text x="912" y="554" class="meta">Ядро передаёт подписанные операции.</text>
+  <text x="912" y="577" class="meta">Агенты запрашивают факты через API.</text>
+  <path d="M304 594V667" class="arrow"/>
+  <path d="M912 594V667" class="arrow"/>
+  <rect x="64" y="669" width="480" height="100" rx="15" class="box"/>
+  <text x="304" y="711" class="title">PostgreSQL 17</text>
+  <text x="304" y="741" class="meta">Данные приложения и история решений</text>
+  <rect x="608" y="669" width="608" height="88" rx="15" class="box"/>
+  <text x="912" y="705" class="title">Ganache · учебная сеть</text>
+  <text x="912" y="735" class="meta">Встроенный EVM-провайдер и журнал операций</text>
+  <path d="M912 757V795" class="arrow"/>
+  <rect x="608" y="797" width="608" height="82" rx="15" class="box"/>
+  <text x="912" y="831" class="title">LeafEconomy</text>
+  <text x="912" y="859" class="meta">Контракт хранит балансы и исполняет правила PSH</text>
+  <rect x="64" y="797" width="480" height="103" rx="15" class="optional"/>
+  <text x="304" y="827" class="tag">ОПЦИЯ · MCP</text>
+  <text x="304" y="856" class="meta">Внешний агент → stdio-адаптер</text>
+  <text x="304" y="880" class="meta">→ тот же ролевой HTTP API Fastify</text>
+  <path d="M40 929H1240" stroke="#385270"/>
+  <text x="40" y="960" class="meta left">Стрелки показывают направление запроса. Ответ возвращается тем же путём.</text>
+  <text x="40" y="988" class="meta left">Отдельный бот /cases использует временную базу и учебный журнал. GigaChat помогает определить тему жалобы.</text>
+</svg>

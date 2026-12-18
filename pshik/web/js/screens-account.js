@@ -98,7 +98,7 @@ PSH.uiState = PSH.uiState || {};
       return `<div class="auth-wrap"><div class="auth-card">
         <img class="auth-card__logo" src="assets/mascot/st-wave.webp" alt="">
         <h1 style="font-size:var(--fs-h2)">Кошелёк «Пшик»</h1>
-        <p class="muted small mt-2">Ключ создаётся в браузере. Совет сети допускает адрес по подписи одноразового запроса и переводит приветственные ${PSH.seed.welcome} PSH.</p>
+        <p class="muted small mt-2">Ключ создаётся в браузере. Сеть регистрирует кошелёк по подписи одноразового запроса.</p>
         <p class="mt-4"><a href="#/login">Уже есть аккаунт? Войти по логину</a></p><div class="mt-4">${tabs}</div>
         <div class="mt-4 left">${form}</div>
         <p class="muted micro mt-4">${icon('shield', 'icon--sm')} Сервер хранит зашифрованную копию кошелька. Пароль расшифровывает её в браузере.</p>
@@ -209,6 +209,7 @@ PSH.uiState = PSH.uiState || {};
               <div class="kv-row"><dt>Сеть</dt><dd>${esc(PSH.seed.networkName)} · ${s.chainId}</dd></div>
             </div>
           </div>
+          <div class="card mt-4" data-telegram-status aria-live="polite">Проверяем Telegram…</div>
           <div class="menu-list mt-6">${menu.map(([href, ic, t, sub]) => `<a class="menu-item" href="${href}">${icon(ic)}<span class="grow"><b>${t}</b><span class="muted small" style="display:block">${esc(sub)}</span></span><span class="menu-item__chev">${icon('chevronRight')}</span></a>`).join('')}</div>
           <h2 class="mt-8 mb-4">Ключ и данные</h2>
           <div class="card">
@@ -228,6 +229,36 @@ PSH.uiState = PSH.uiState || {};
           </div>
         </div>
       </div>`;
+    },
+    mount(root) {
+      const area = root.querySelector('[data-telegram-status]');
+      const endpoint = '/api/v1/student/telegram';
+      fetch(endpoint, {cache:'no-store'}).then(async response => {
+        if (!response.ok) throw Error();
+        const state = await response.json();
+        if (!area.isConnected) return;
+        if (!state.linked) {
+          area.innerHTML = '<a class="btn btn--soft" href="/telegram/login">Подключить Telegram</a>';
+          return;
+        }
+        area.innerHTML = '<p>Telegram подключён · ID …' + esc(state.suffix) + '</p>' +
+          '<button class="btn btn--ghost" type="button">Отвязать или сменить аккаунт</button>';
+        area.querySelector('button').onclick = () => PSH.ui.signFlow({
+          title:'Отвязать Telegram?', danger:true, confirm:'Подписать и отвязать',
+          note:'Уведомления и доступ через бота отключатся. Для подключения другого аккаунта войдите в кошелёк заново.',
+          run:async () => {
+            const signature = await PSH.wallet.signMessage(state.message);
+            const result = await fetch(endpoint + '/unlink',{method:'POST', headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({signature})});
+            if (!result.ok) throw Error('Привязка изменилась. Обновите профиль и повторите.');
+            return result.json();
+          },
+          success:() => '<h3>Telegram отключён</h3><a href="#/login">Войти в кошелёк</a>',
+          after:() => { PSH.wallet.lock(); location.hash = '#/login'; location.reload(); },
+        });
+      }).catch(() => {
+        if (area.isConnected) area.innerHTML = 'Статус Telegram недоступен. <a href="/telegram/login">Открыть подключение</a>';
+      });
     },
   };
 
@@ -308,15 +339,6 @@ PSH.uiState = PSH.uiState || {};
     PSH.render();
   };
 
-  PSH.actions['telegram-link'] = async (el) => {
-    try {
-      const { code } = await PSH.node.call('telegramLink');
-      el.parentElement.querySelector('[data-link-code]').textContent = 'Отправьте боту в личный чат в течение 10 минут: /link ' + code;
-    } catch (e) {
-      toast(e.message, 'err');
-    }
-  };
-
   /* ================= ПОДДЕРЖКА ================= */
 
   const TOPICS = { reward: 'Начисление за событие', order: 'Заказ и выдача', transfer: 'Перевод', other: 'Другое' };
@@ -332,13 +354,13 @@ PSH.uiState = PSH.uiState || {};
         <div class="container" style="max-width:760px">
           <div class="page-head"><div><h1>Поддержка</h1>
             <p class="page-head__sub muted">Здесь можно подать обращение по начислению, заказу или переводу и посмотреть его статус.</p></div></div>
-          <div class="card"><h3>Telegram</h3><p class="small muted">Бот показывает баланс, историю и принимает обращения. Получите одноразовый код и отправьте его боту командой /link.</p><button class="btn btn--soft mt-3" data-action="telegram-link">Привязать Telegram</button><p class="small mt-2" data-link-code aria-live="polite"></p></div>
+          <div class="card"><h3>Telegram</h3><p class="small muted">Бот показывает баланс, историю и принимает обращения. Войдите через Telegram, чтобы привязать аккаунт к кошельку.</p><a class="btn btn--soft mt-3" href="/telegram/login">Подключить Telegram</a></div>
           <div class="card">
             <form data-form="appeal">
               <div class="field"><label class="field__label" for="ap-topic">Тема</label>
                 <select class="input" id="ap-topic">${Object.entries(TOPICS).map(([k, v]) => `<option value="${k}" ${q.topic === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
               <div class="field"><label class="field__label" for="ap-program">Мероприятие (для спора о начислении)</label>
-                <select class="input" id="ap-program"><option value="">Выберите мероприятие</option>${PSH.seed.programs.map((p, i) => `<option value="${i}">${esc(p.title)}</option>`).join('')}</select></div>
+                <select class="input" id="ap-program"><option value="">Выберите мероприятие</option>${(snap()?.programs || []).filter((p) => p.title).map((p) => `<option value="${p.id}">${esc(p.title)}</option>`).join('')}</select></div>
               <div class="field"><label class="field__label" for="ap-ref">Операция или заказ</label>
                 <input class="input" id="ap-ref" value="${esc(q.ref || '')}" placeholder="хеш операции, номер заказа"></div>
               <div class="field"><label class="field__label" for="ap-text">Что произошло</label>

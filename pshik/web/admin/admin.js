@@ -10,7 +10,7 @@ const inviteParams = new URLSearchParams(location.hash.slice(1));
 const labels = {
   draft: 'Черновик', published: 'Опубликовано', closed: 'Запись закрыта', archived: 'В архиве', active: 'В каталоге',
   paying: 'Проверяется оплата', paid: 'Оплачен', failed: 'Оплата отклонена', pending: 'На проверке',
-  rejected: 'Отклонено', review: 'На ручной проверке', awaiting_approval: 'Ждёт выплаты', approved: 'Выплачено',
+  resolved: 'Решено', rejected: 'Отклонено', review: 'На ручной проверке', awaiting_approval: 'Ждёт выплаты', approved: 'Выплачено',
   needs_review: 'На ручной проверке', in_review: 'Анализируется', already_paid: 'Уже выплачено',
 };
 const errors = { product_not_editable: 'Товар в архиве', event_not_editable: 'Мероприятие нельзя изменить в этом статусе' };
@@ -174,6 +174,9 @@ function reportCard(report, showEvent = false) {
     <div class="actions">
       ${actions.confirm ? '<button type="button" data-report-confirm>Подтвердить табель</button>' : ''}
       ${actions.pay ? `<button type="button" data-report-open="pay">Начислить ${report.expected} PSH</button>` : ''}
+      ${actions.pay && report.revision ? `<button type="button" data-permission="${escape(report.case_id)}"
+        data-revision="${escape(report.revision)}" data-enable="${!report.authorized_until}" data-amount="${report.expected}">${report.authorized_until
+        ? 'Отменить разрешение до '+date(report.authorized_until) : 'Разрешить выплату при обращении на 24 часа'}</button>` : ''}
       ${actions.reject ? '<button type="button" data-report-open="reject">Отклонить</button>' : ''}
     </div>
     ${actions.reject ? `<form data-report-form="reject" hidden>
@@ -212,6 +215,15 @@ function bindAttendanceActions(content, path, reload) {
     const button = click.target.closest('button');
     const card = button?.closest('[data-report-key]');
     if (!card) return;
+    if (button.dataset.permission) {
+      const {permission,revision,enable,amount}=button.dataset;
+      const enabled=enable==='true';
+      if (enabled && !confirm('Разрешить автоматическое начисление '+amount+' PSH по этому табелю при новом обращении о непоступлении? Разрешение действует 24 часа.')) return;
+      return perform(button,async()=>{
+        await api('/cases/'+encodeURIComponent(permission)+'/authorization','PUT',{revision,enabled});
+        await reload();
+      });
+    }
     if (button.dataset.reportEvent) openEvent(button.dataset.reportEvent);
     if (button.hasAttribute('data-report-confirm')) send(card, button, 'confirm');
     if (button.dataset.reportOpen || button.hasAttribute('data-report-cancel')) {
@@ -232,6 +244,67 @@ function bindAttendanceActions(content, path, reload) {
       return;
     }
     send(form.closest('[data-report-key]'), form.querySelector('button[type="submit"]'), action, reason);
+  });
+}
+
+function bindIssuer(panel,id) {
+  const path='/events/'+id+'/issuer/';
+  panel.innerHTML=`<h3>Заявка эмитенту</h3>
+    <p>Один участник на строку. Укажите точное имя из табеля или адрес кошелька и основание.
+    Размер награды рассчитает сервер.</p>
+    <label>Текст заявки<textarea rows="4" maxlength="10000" placeholder="Иван Петров — помог с регистрацией участников"></textarea></label>
+    <label>Excel или голосовое сообщение<input type="file" accept=".xlsx,.ogg,.oga,.wav,.webm"></label>
+    <p>Excel с одним листом, без заголовка и формул. В первом столбце имя, во втором основание.
+    До 25 строк. Аудио OGG, WAV или WebM до минуты. Размер файла до 600 КБ.</p>
+    <button type="button" data-preview>Проверить и рассчитать</button>
+    <div data-drafts aria-live="polite"></div>`;
+  const input=panel.querySelector('textarea'), file=panel.querySelector('input');
+  const preview=panel.querySelector('[data-preview]'), drafts=panel.querySelector('[data-drafts]');
+  const clear=()=>drafts.replaceChildren();
+  input.oninput=clear;
+  file.onchange=()=>perform(file,async()=>{
+    const [item]=file.files;
+    if (!item) return;
+    clear();
+    file.value='';
+    if(item.size>600000) throw Error('Размер файла превышает 600 КБ');
+    if(!/\.(xlsx|ogg|oga|webm|wav)$/i.test(item.name)) throw Error('Выберите Excel, OGG, WAV или WebM');
+    const kind=/\.xlsx$/i.test(item.name)?'xlsx':'voice';
+    const encoded=await new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onload=()=>resolve(reader.result.split(',')[1]);
+      reader.onerror=()=>reject(Error('Не удалось прочитать файл'));
+      reader.readAsDataURL(item);
+    });
+    input.disabled=preview.disabled=true;
+    try {
+      const result=await api(path+'import','POST',{kind,encoded});
+      input.value=result.text;
+      clear();
+      message('Проверьте текст из файла перед расчётом');
+    } finally { input.disabled=preview.disabled=false; }
+  });
+  preview.onclick=()=>perform(preview,async()=>{
+    clear();
+    const text=input.value;
+    const items=await api(path+'preview','POST',{text});
+    if (text!==input.value) return;
+    for (const item of items) {
+      const card=document.createElement('article');
+      card.innerHTML=`<h3>${escape(item.student)} · ${item.amount} PSH</h3>
+        <p>${escape(item.event)} · ${escape(item.role)} · ${escape(item.address)}</p>
+        <p>${escape(item.reason)}</p><p>${item.seconds} с × ${item.rate} PSH/ч ÷ 3600, с округлением вниз</p>
+        <button type="button">Подтвердить табель и передать эмитенту</button>
+        <p>Выплату нужно подтвердить отдельно в табеле. Заявка действует 5 минут.</p>`;
+      const button=card.querySelector('button');
+      button.onclick=()=>perform(button,async()=>{
+        const {reason,expires,token}=item;
+        const result=await api(path+'confirm','POST',{reason,expires,token});
+        button.replaceWith(document.createTextNode(result.status==='awaiting_approval'?'Проверено эмитентом':'Заявка на проверке'));
+        if(!drafts.querySelector('button')) await openEvent(id);
+      });
+      drafts.append(card);
+    }
   });
 }
 
@@ -263,7 +336,27 @@ async function openEvent(id, scanner = false) {
       <p>${escape(roleOf(entry.role_position))}${entry.group_name ? ' · ' + escape(entry.group_name) : ''}</p>
       ${entry.checked_in_at ? `<p>Присутствие отмечено · ${date(entry.checked_in_at)}</p>` : ''}
       ${entry.paid ? '<small>Начислено</small>' : ''}</article>`)}
+    <section data-issuer></section>
     <h3>Табели</h3>${list(event.reports, (report) => reportCard(report))}`;
+  if (event.can_issue && event.reports.some(r=>r.actions.confirm))
+    bindIssuer(content.querySelector('[data-issuer]'),id);
+  if (event.reviewers) {
+    const panel = document.createElement('section');
+    panel.innerHTML = '<h3>Организаторы Telegram</h3>' + list(event.reviewers, r =>
+      `<article><b>${escape(r.name)}</b> · ${escape(r.uid)} <button data-remove="${escape(r.uid)}">Снять</button></article>`) +
+      '<form><label>Telegram ID из команды /id<input name="uid" inputmode="numeric" pattern="[1-9][0-9]{0,15}" required></label>' +
+      '<button type="submit">Назначить на мероприятие</button></form>';
+    const change = (button, uid, enabled) => perform(button, async () => {
+      await api('/events/' + id + '/reviewers', 'PUT', {uid,enabled});
+      await openEvent(id);
+    });
+    panel.querySelector('form').onsubmit = e => {
+      e.preventDefault();
+      change(e.submitter, e.target.elements.uid.value, true);
+    };
+    for (const button of panel.querySelectorAll('[data-remove]')) button.onclick = () => change(button,button.dataset.remove,false);
+    content.append(panel);
+  }
   content.querySelector('[data-back]').onclick = () => openSection('events');
   content.querySelector('[data-refresh]')?.addEventListener('click', () => openEvent(id));
   content.querySelector('[data-edit]')?.addEventListener('click', () => edit('events', event));
@@ -458,9 +551,11 @@ function bindCaseActions(content) {
     if (!button) return;
     const { action, id } = button.dataset;
     const reportKey = button.closest('article').querySelector('select')?.value;
+    const reason = action === 'resolve' ? prompt('Почему обращение закрывается без выплаты? До 400 символов.')?.trim() : undefined;
+    if (action === 'resolve' && !reason) return;
     if (action === 'approve' && !confirm('Подтвердить выплату листиков?')) return;
     perform(button, async () => {
-      await api('/cases/' + encodeURIComponent(id) + '/actions', 'POST', { action, ...(reportKey && { key: reportKey }) });
+      await api('/cases/' + encodeURIComponent(id) + '/actions', 'POST', { action, reason, ...(reportKey && { key: reportKey }) });
       await openSection('cases');
       message('Действие выполнено');
     });
@@ -491,9 +586,12 @@ async function renderSection(name, query) {
     const renderers = {
       attendance: (report) => reportCard(report, true),
       cases: (item) => `<article><h3>Обращение ${escape(item.id)}</h3><p>${escape(item.text)}</p><small>${status(item.status)}</small>
+        ${item.answer ? `<p>${escape(item.answer)}</p>` : ''}
+        ${['site','telegram'].includes(item.source) && ['open','waiting_organizer','in_review','needs_review','awaiting_approval'].includes(item.status)
+          ? `<button data-action="resolve" data-id="${escape(item.id)}">Закрыть с пояснением без выплаты</button>` : ''}
         ${item.review ? `<p>${escape(item.review.explanation)}</p>` : ''}
         ${item.status === 'awaiting_approval' ? `<button data-action="approve" data-id="${escape(item.id)}">Выплатить ${item.evidence?.expected ?? ''} PSH</button>` : ''}
-        ${['open', 'waiting_organizer', 'needs_review'].includes(item.status) && item.options.length ? `
+        ${(['open', 'waiting_organizer', 'needs_review'].includes(item.status) || (item.status === 'in_review' && !item.evidence)) && item.options.length ? `
           <label>Табель<select>${item.options.map((report) => `<option value="${escape(report.key)}">${escape(report.title)} · ${report.minutes} мин</option>`).join('')}</select></label>
           <button data-action="confirm" data-id="${escape(item.id)}">Подтвердить табель</button>` : ''}
         ${['in_review', 'awaiting_approval'].includes(item.status) ? `<button data-action="manual" data-id="${escape(item.id)}">На ручную проверку</button>` : ''}</article>`,

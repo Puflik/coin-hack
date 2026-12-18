@@ -21,7 +21,8 @@ test('два аккаунта, перевод, арбитраж и сверка 
   let child;
   async function start(){
     child=fork('scripts/local.mjs',{silent:true,env:{...process.env,PORT:String(port),PSH_LOCAL_DATA:dir,DATABASE_URL:database,
-      PSH_DB_SCHEMA:schema,HACK_COIN_API_TOKEN:botKey,PSH_ARBITER_TOKEN:reviewKey,PSH_ARBITER_URL:process.env.PSH_TEST_ARBITER_URL || ''}});
+      // This fixture intentionally exercises the three-tool legacy client.
+      PSH_ARBITER_MCP_TOKEN:'',PSH_REVIEW_MODE:'',PSH_DB_SCHEMA:schema,PSH_DEMO_SEED:"1",HACK_COIN_API_TOKEN:botKey,PSH_ARBITER_TOKEN:reviewKey,PSH_ARBITER_URL:process.env.PSH_TEST_ARBITER_URL || ''}});
     await new Promise((ok,fail)=>{
       const timeout=setTimeout(()=>fail(Error('Истёк срок запуска')),60000);
       child.once('exit',code=>{clearTimeout(timeout);fail(Error('Сервер завершился: '+code));});
@@ -119,6 +120,8 @@ test('два аккаунта, перевод, арбитраж и сверка 
   const message=await api(a,'reportMessage',a.wallet.address,0,intervals);
   const report=await api(a,'report',{address:a.wallet.address,program:0,intervals,message,signature:await a.wallet.signMessage(message)});
   await assert.rejects(api(b,'operator','settle',{key:report.key}));
+  await assert.rejects(api(b,'operator','grant',{address:a.wallet.address,amount:50}), /эмитента/);
+  await assert.rejects(api(b,'operator','resolveAppeal',{id:receipt.report_id,confirm:true}), /эмитента/);
   const input={id:receipt.report_id,key:report.key};
   await api(b,'caseAdmin','confirm',input);
   if (!process.env.PSH_TEST_ARBITER_URL) await assert.rejects(api(b,'caseAdmin','approve',input));

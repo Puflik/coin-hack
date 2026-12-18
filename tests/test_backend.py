@@ -39,6 +39,28 @@ class HttpBackendTests(unittest.IsolatedAsyncioTestCase):
             telegram_user_id=101, chat_id=201, text="Меня пропустили", request_id="telegram:1:201:7"
         )
 
+    async def test_request_one_report_for_linked_user(self):
+        self.response = web.json_response({"items": []})
+        await self.client.get_reports(telegram_user_id=101, report_id="r-2")
+        self.assertEqual(self.requests[-1][:3], (
+            "GET", "/service/api/v1/reports", {"telegram_user_id": "101", "report_id": "r-2", "limit": "3"},
+        ))
+
+    async def test_report_programs_and_zero_id(self):
+        self.response = web.json_response({"items": [{"id": 0, "title": "Фестиваль"}]})
+        choices = await self.client.get_report_programs(telegram_user_id=101)
+        self.assertEqual(choices.items[0].id, 0)
+        self.assertEqual(self.requests[-1][:3], (
+            "GET", "/service/api/v1/reports/programs", {"telegram_user_id": "101"},
+        ))
+        self.response = web.json_response({"report_id": "r", "status": "accepted"}, status=201)
+        await self.client.create_report(telegram_user_id=101, chat_id=101, text="Нет выплаты",
+                                        request_id="telegram:1:101:7", topic="reward", program=0)
+        self.assertEqual(self.requests[-1][3]["program"], 0)
+        self.response = web.json_response({"items": [{"id": True, "title": "Ошибочный ID"}]})
+        with self.assertRaises(BackendError):
+            await self.client.get_report_programs(telegram_user_id=101)
+
     async def test_balance_and_history_use_the_requested_user(self):
         self.response = web.json_response({"amount": 0})
         self.assertEqual((await self.client.get_balance(telegram_user_id=101)).amount, 0)
@@ -110,6 +132,27 @@ class HttpBackendTests(unittest.IsolatedAsyncioTestCase):
 
 
 class StartupTests(unittest.IsolatedAsyncioTestCase):
+    async def test_only_startup_reads_retry_on_network_error(self):
+        from aiogram.exceptions import TelegramNetworkError
+        from aiogram.methods import GetMe, GetWebhookInfo, SendMessage
+        from tg_bot.__main__ import TelegramSendPacer
+
+        with patch("tg_bot.__main__.asyncio.sleep", new_callable=AsyncMock) as wait:
+            for method in (GetMe(), GetWebhookInfo()):
+                call = AsyncMock(side_effect=[TelegramNetworkError(method=method, message="offline"), "ok"])
+                self.assertEqual(await TelegramSendPacer()(call, None, method), "ok")
+                self.assertEqual(call.await_count, 2)
+            self.assertEqual(wait.await_count, 2)
+            offline = AsyncMock(side_effect=asyncio.TimeoutError)
+            with self.assertRaises(StartupError):
+                await TelegramSendPacer()(offline, None, GetMe())
+            self.assertEqual(offline.await_count, 4)
+            send = SendMessage(chat_id=101, text="test")
+            call = AsyncMock(side_effect=TelegramNetworkError(method=send, message="unknown delivery"))
+            with self.assertRaises(TelegramNetworkError):
+                await TelegramSendPacer()(call, None, send)
+            self.assertEqual(call.await_count, 1)
+
     def test_telegram_errors_are_logged_without_raw_exception_details(self):
         error = logging.LogRecord(
             "aiogram.dispatcher", logging.ERROR, __file__, 1,

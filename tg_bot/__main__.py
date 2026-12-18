@@ -6,13 +6,15 @@ from dataclasses import dataclass
 
 from aiohttp import ClientSession, ClientTimeout
 from aiogram import Bot
-from aiogram.exceptions import TelegramAPIError, TelegramRetryAfter
-from aiogram.methods import SendMessage
+from aiogram.exceptions import TelegramAPIError, TelegramNetworkError, TelegramRetryAfter
+from aiogram.methods import GetMe, GetWebhookInfo, SendMessage
 from aiogram.utils.token import TokenValidationError
 from yarl import URL
 
+from .alerts import RewardWatcher, watch_rewards
 from .backend import Backend, HttpBackend, StubBackend
 from .handlers import create_dispatcher
+from .transport import bot_session
 
 logger = logging.getLogger("tg_bot")
 
@@ -23,6 +25,17 @@ class TelegramSendPacer:
         self._next_send = 0.0
 
     async def __call__(self, make_request, bot, method):
+        # Only retry idempotent startup reads. A transport error during a send
+        # can mean Telegram already accepted the message.
+        if isinstance(method, (GetMe, GetWebhookInfo)):
+            for attempt in range(4):
+                try:
+                    return await asyncio.wait_for(make_request(bot, method), timeout=8)
+                except (TelegramNetworkError, asyncio.TimeoutError):
+                    if attempt == 3:
+                        raise StartupError("Telegram недоступен после четырёх попыток.") from None
+                    logger.warning("Нет ответа Telegram при запуске. Повтор через %d с.", 2**attempt)
+                    await asyncio.sleep(2**attempt)
         if not isinstance(method, SendMessage):
             return await make_request(bot, method)
         for attempt in range(2):
@@ -80,6 +93,10 @@ class Settings:
     server_timeout: int = 5
     has_demo_cases: bool = False
     is_pshik: bool = False
+    login_origin: str = ""
+    login_secret: str = ""
+    login_port: int = 4185
+    link_token: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -88,6 +105,20 @@ class Settings:
             raise StartupError("Задайте переменную TELEGRAM_BOT_TOKEN.")
 
         mode = os.environ.get("HACK_COIN_BACKEND", "stub").strip().lower()
+        login_origin = os.getenv("PSH_TELEGRAM_ORIGIN", "").strip().rstrip("/")
+        login_secret = os.getenv("TELEGRAM_LOGIN_SECRET", "").strip()
+        login_port = 4185
+        if login_origin or login_secret:
+            try:
+                public = URL(login_origin)
+                login_port = int(os.getenv("TELEGRAM_LOGIN_PORT", "4185"))
+                if (mode != "pshik" or not login_secret or login_secret == telegram_token or
+                        public.scheme != "https" or str(public.origin()) != login_origin or
+                        not 1 <= login_port <= 65535):
+                    raise ValueError
+            except ValueError:
+                raise StartupError("Проверьте режим pshik, PSH_TELEGRAM_ORIGIN (HTTPS), "
+                                   "TELEGRAM_LOGIN_SECRET и TELEGRAM_LOGIN_PORT.") from None
         if mode == "stub":
             return cls(telegram_token, None, "")
         if mode not in {"http", "pshik"}:
@@ -112,10 +143,16 @@ class Settings:
         server_token = os.environ.get("HACK_COIN_API_TOKEN", "").strip()
         if mode == "pshik" and len(server_token) < 32:
             raise StartupError("Для API Пшика нужен HACK_COIN_API_TOKEN длиной не менее 32 символов.")
+        link_token = os.getenv("PSH_TELEGRAM_LINK_TOKEN", "").strip()
+        if login_origin and (len(link_token) < 32 or link_token in {server_token, login_secret, telegram_token}):
+            raise StartupError("Для PSH_TELEGRAM_LINK_TOKEN нужен отдельный ключ длиной от 32 символов.")
+        if login_origin and server_token == login_secret:
+            raise StartupError("Для Telegram Login нужен отдельный секрет.")
         return cls(
             telegram_token, server_url, server_token, server_timeout,
             has_demo_cases=os.environ.get("HACK_COIN_DEMO_CASES") == "1" and mode == "http",
             is_pshik=mode == "pshik",
+            login_origin=login_origin, login_secret=login_secret, login_port=login_port, link_token=link_token,
         )
 
 
@@ -130,20 +167,34 @@ async def poll(bot: Bot, settings: Settings) -> None:
 
     headers = {"Authorization": f"Bearer {settings.server_token}"} if settings.server_token else None
     async with ClientSession(timeout=ClientTimeout(total=settings.server_timeout), headers=headers) as session:
-        await run_dispatcher(bot, HttpBackend(
+        backend = HttpBackend(
             session, settings.server_url, has_demo_cases=settings.has_demo_cases, is_pshik=settings.is_pshik,
-        ))
+            login_url=settings.login_origin + "/telegram/login" if settings.login_origin else None,
+        )
+        if not settings.is_pshik:
+            await run_dispatcher(bot, backend)
+            return
+        async with watch_rewards(bot, backend) as watcher:
+            if settings.login_origin:
+                try:
+                    from .login import login_server
+                except ImportError:
+                    raise StartupError("Установите зависимости из tg_bot/requirements-login.txt.") from None
+                async with login_server(bot, backend, settings, watcher):
+                    await run_dispatcher(bot, backend, watcher)
+            else:
+                await run_dispatcher(bot, backend, watcher)
 
 
-async def run_dispatcher(bot: Bot, backend: Backend) -> None:
-    dispatcher = create_dispatcher(backend)
+async def run_dispatcher(bot: Bot, backend: Backend, watcher: RewardWatcher | None = None) -> None:
+    dispatcher = create_dispatcher(backend, watcher)
     await dispatcher.start_polling(
         bot, allowed_updates=dispatcher.resolve_used_update_types(), close_bot_session=False, tasks_concurrency_limit=64,
     )
 
 
 async def run(settings: Settings) -> None:
-    async with Bot(settings.telegram_token) as bot:
+    async with Bot(settings.telegram_token, session=bot_session()) as bot:
         bot.session.middleware(TelegramSendPacer())
         await poll(bot, settings)
 

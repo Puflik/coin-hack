@@ -33,12 +33,17 @@ def retry_after_seconds(header: str | None) -> float:
 
 
 class ModelQueue:
-    """Bounds waiting calls and starts for one GigaChat client in this process."""
+    """Bounds waiting calls and starts for one model client in this process."""
 
     def __init__(
         self, *, concurrency: int = 1, queue_size: int = 16, wait_seconds: float = 5,
         requests_per_minute: int = 0,
     ) -> None:
+        self._concurrency = concurrency
+        self._requests_per_minute = requests_per_minute
+        self._active = 0
+        self._peak = 0
+        self._started = 0
         self._slots = asyncio.Semaphore(concurrency)
         self._capacity = concurrency + queue_size
         self._wait_seconds = wait_seconds
@@ -46,6 +51,16 @@ class ModelQueue:
         self._admitted = 0
         self._next_start = 0.0
         self._pause_until = 0.0
+
+    def metrics(self) -> dict[str, int]:
+        return {"active": self._active, "waiting": self._admitted - self._active,
+                "peak": self._peak, "started": self._started}
+
+    def status(self) -> dict[str, int]:
+        return {**self.metrics(), "concurrency": self._concurrency,
+                "queue_size": self._capacity - self._concurrency,
+                "requests_per_minute": self._requests_per_minute,
+                "cooldown_seconds": max(0, math.ceil(max(self._pause_until, self._next_start) - time.monotonic()))}
 
     def pause(self, seconds: float) -> None:
         self._pause_until = max(self._pause_until, time.monotonic() + seconds)
@@ -85,7 +100,13 @@ class ModelQueue:
                 if not wait or now + delay >= deadline:
                     raise self.busy()
                 await asyncio.sleep(delay)
-            yield
+            self._started += 1
+            self._active += 1
+            self._peak = max(self._peak, self._active)
+            try:
+                yield
+            finally:
+                self._active -= 1
         finally:
             if acquired:
                 self._slots.release()

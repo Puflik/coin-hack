@@ -5,7 +5,7 @@ import {createRequire} from 'node:module';
 
 const require = createRequire(import.meta.url);
 const A = require('../web/js/attendance.js');
-const seed = require('../web/js/seed.js');
+const seed = require('../scripts/demo-seed.cjs');
 
 const base = A.dayStart(Date.UTC(2026, 11, 2, 5) / 1000); // 2 декабря 2026, полночь Екатеринбурга
 const at = (offset, hhmm) => base + offset * A.DAY + A.clock(hhmm);

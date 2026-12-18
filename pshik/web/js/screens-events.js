@@ -53,7 +53,7 @@ PSH.uiState = PSH.uiState || {};
             <img src="assets/mascot/st-coins.webp" alt="" style="width:72px">
             <div class="grow">
               <h3>Как считаются листики</h3>
-              <p class="muted small">6 PSH за час участия, 10 — волонтёру, 14 — ведущему. Минимум 30 минут за программу, до 6 часов в день, округление один раз в конце.</p>
+              <p class="muted small">Ставку для каждой роли указывает организатор. Минимум 30 минут за программу, до 6 часов в день, округление один раз в конце.</p>
             </div>
             <a class="btn btn--soft btn--sm" href="#/events/school">Пример расчёта</a>
           </div>
@@ -172,12 +172,8 @@ PSH.uiState = PSH.uiState || {};
           </div>
           ${locked ? '' : `<button class="btn btn--brand btn--block mt-4" data-action="report-submit" data-key="${p.key}">${icon('lock')} ${rep && rep.status === 'pending' ? 'Обновить табель' : 'Подписать и отправить табель'}</button>`}
           ${rep && rep.status === 'pending' ? `<div class="card card--soft-green mt-4">
-              <b>Демо-роль организатора</b>
-              <p class="small muted mt-2">В пилоте табель подтверждает ответственный. Здесь роль организатора исполняет узел учебной сети — можно провести выплату сразу.</p>
-              <div class="row gap-3 wrap mt-3">
-                <button class="btn btn--primary btn--sm" data-action="report-settle" data-key="${esc(rep.key)}">Подтвердить и выплатить</button>
-                <a class="btn btn--ghost btn--sm" href="#/operator">Кабинет организатора</a>
-              </div></div>` : ''}
+              <b>Табель ожидает проверки</b>
+              <p class="small muted mt-2">Организатор проверит участие. После начисления квитанция появится в кошельке.</p></div>` : ''}
         </div>
         <div id="att-calc">${calcHtml(p, role)}</div>
       </div>`;
@@ -410,20 +406,5 @@ PSH.uiState = PSH.uiState || {};
     if (res) await PSH.refresh();
   };
 
-  PSH.actions['report-settle'] = async function (el) {
-    const ok = await confirmSheet({
-      title: 'Подтвердить табель от имени организатора?',
-      text: 'Узел учебной сети подпишет выплату ключом организатора: контракт проверит роль, лимиты и бюджет программы и начислит PSH.',
-      confirm: 'Подтвердить и выплатить',
-    });
-    if (!ok) return;
-    try {
-      const r = await PSH.node.call('operator', 'settle', { key: el.dataset.key });
-      await PSH.refresh();
-      if (r.status === 'paid') toast(`Начислено +${r.amount} PSH · блок ${r.block}`, 'ok');
-      else toast(r.reason || 'Табель не принят', 'err');
-    } catch (e) {
-      toast(e.message, 'err');
-    }
-  };
+
 })();

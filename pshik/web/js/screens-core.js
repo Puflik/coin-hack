@@ -90,9 +90,6 @@ PSH.uiState = PSH.uiState || {};
     render() {
       const s = snap();
       const joined = M.joined();
-      const now = s ? s.time : Date.now() / 1000;
-      const events = M.programs().filter((e) => !e.hidden && e.last > now).sort((a, b) => a.first - b.first).slice(0, 3);
-      const products = M.items().filter((p) => !p.hidden && p.inStock).slice(0, 4);
       return `<div class="page page-enter">
         <div class="container">
           <section class="hero">
@@ -105,7 +102,7 @@ PSH.uiState = PSH.uiState || {};
               ${joined ? `<div class="hero__balance">${icon('leaf', 'icon--sm')} Доступно ${pshPlain(s.me.balance)} · резерв ${num(s.me.held)}</div>` : ''}
               <h1 class="hero__slogan">Твой вклад <em>виден</em></h1>
               <p class="hero__text">За подтверждённое участие в жизни института ты получаешь листики — PSH.
-                Плати ими в каталоге кампуса, переводи друзьям и покупай НКИ за 300 PSH.</p>
+                Плати ими в каталоге кампуса и переводи друзьям.</p>
               <div class="hero__actions">
                 ${joined
                   ? `<a class="btn btn--brand" href="#/wallet">${icon('wallet')} Мой кошелёк</a>`
@@ -123,28 +120,27 @@ PSH.uiState = PSH.uiState || {};
               <p class="muted">События, волонтёрство, мастер-классы. Организатор подтверждает твоё время.</p></div>
             <div class="step-card"><span class="step-card__num">2</span>
               <h3>Получай листики</h3>
-              <p class="muted">6 PSH за час участия, 10 — волонтёру, 14 — ведущему. Начисление привязано к событию и правилу.</p></div>
+              <p class="muted">Ставка зависит от роли и указана в карточке мероприятия.</p></div>
             <div class="step-card"><span class="step-card__num">3</span>
-              <h3>Трать и побеждай</h3>
-              <p class="muted">Каталог кампуса, переводы друзьям и НКИ за 300 PSH.</p></div>
+              <h3>Используй листики</h3>
+              <p class="muted">Оплачивай товары в каталоге кампуса или переводи листики другим участникам.</p></div>
           </div>
 
           <div class="section-head"><h2>${icon('calendar')} Ближайшие события</h2><a href="#/events">Вся афиша</a></div>
-          <div class="h-scroll">${events.map((e) => PSH.comp.eventCard(e)).join('')}</div>
+          <div class="h-scroll" data-home-events aria-live="polite">Загрузка…</div>
 
           <div class="section-head"><h2>${icon('store')} Из каталога кампуса</h2><a href="#/catalog">Весь каталог</a></div>
-          <div class="h-scroll">${products.map((p) => PSH.comp.productCard(p)).join('')}</div>
+          <div class="h-scroll" data-home-products aria-live="polite">Загрузка…</div>
 
           <div class="section-head"><h2>${icon('cube')} Под капотом</h2><a href="#/about">Как устроена сеть</a></div>
           <div class="card net-card">
             <div class="net-card__grid">
-              <div><div class="stat__label">Сеть</div><div class="net-card__value">QBFT-демо · ${s ? s.chainId : '734903'}</div></div>
+              <div><div class="stat__label">Сеть</div><div class="net-card__value">Ganache · ${s ? s.chainId : '734903'}</div></div>
               <div><div class="stat__label">Высота</div><div class="net-card__value num">${s ? 'блок ' + num(s.block) : '—'}</div></div>
               <div><div class="stat__label">Выпуск</div><div class="net-card__value num">${s ? pshPlain(s.stats.supply) : '—'}</div></div>
               <div><div class="stat__label">Инвариант выпуска</div><div class="net-card__value">${s ? (s.stats.audit ? badge('ok', 'сходится') : badge('err', 'расхождение')) : '—'}</div></div>
             </div>
-            <p class="muted small mt-4">Учебная сеть с контрактом LeafEconomy работает на общем локальном сервере: блоки, подписи и квитанции настоящие,
-              роли совета, организатора и партнёра исполняет демо-узел. Данные хранятся только на этом устройстве.</p>
+            <p class="muted small mt-4">Контракт LeafEconomy выполняется в Ganache. PostgreSQL хранит мероприятия, товары, аккаунты и обращения.</p>
             <div class="row gap-3 wrap mt-4">
               <a class="btn btn--ghost btn--sm" href="#/operator">${icon('users', 'icon--sm')} Кабинет демо-ролей</a>
             </div>
@@ -183,7 +179,7 @@ PSH.uiState = PSH.uiState || {};
       const pending = M.pendingReports();
       const upcoming = M.myEnrollments().filter((p) => !p.hidden && !p.my.paid && p.last > s.time).sort((a, b) => a.first - b.first)[0];
       const reward = s.rewards[s.rewards.length - 1];
-      const rewardProgram = reward ? M.programs()[reward.program] : null;
+      const rewardProgram = reward ? M.program(reward.program) : null;
       const rewardReport = rewardProgram && rewardProgram.my && rewardProgram.my.report;
       const rewardEntry = reward ? s.history.find((h) => h.tx === reward.tx) : null;
       const events = M.programs().filter((e) => !e.hidden && e.last > s.time && !(e.my && e.my.role)).slice(0, 3);
@@ -724,7 +720,7 @@ PSH.uiState = PSH.uiState || {};
       let extra = '';
       if (e.kind === 'reward') {
         const reward = s.rewards.find((r) => r.tx === e.tx);
-        const p = M.programs()[e.ref];
+        const p = M.program(e.ref);
         const rep = p && p.my && p.my.report;
         const rate = rep ? p.rate[rep.role] : 0;
         const rows = rep ? p.sessions.map((ss, i) => {

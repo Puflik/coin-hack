@@ -7,6 +7,7 @@ import { ethers } from 'ethers';
 import Fastify from 'fastify';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
+import { authorize } from '../scripts/agents/tools.mjs';
 import { createApi } from '../scripts/api.mjs';
 import { managementRoutes } from './management-http.mjs';
 
@@ -49,9 +50,9 @@ const loginName = (value) => {
   return value.toLowerCase();
 };
 
-export async function buildHttp({ repo, data, payments, events, net, core, root, origin, listenHost, port, logger = false }) {
+export async function buildHttp({ ledger, repo, data, payments, events, net, core, root, origin, listenHost, port, logger = false }) {
   const app = Fastify({ logger, exposeHeadRoutes: false, ajv: { customOptions: { coerceTypes: false, removeAdditional: false } } });
-  const api = createApi({ repo, net, core });
+  const api = createApi({ repo, net, core, ledger, data });
   const cookieFlags = 'Path=/; HttpOnly; SameSite=Strict' + (origin.startsWith('https:') ? '; Secure' : '');
   let queue = Promise.resolve();
   const enqueue = (fn) => {
@@ -117,7 +118,8 @@ export async function buildHttp({ repo, data, payments, events, net, core, root,
     }
     if (method === 'operator' || method === 'operatorView') {
       if (!owner || !await core.admin(owner)) reject('Требуется аккаунт администратора');
-      if (method === 'operator' && args[0] === 'settle') reject('Подтвердите табель и получите рекомендацию арбитра');
+      if (method === 'operator' && ['settle','resolveAppeal','grant','reject'].includes(args[0]))
+        reject('Используйте табели и заявки эмитента в админке');
       if (method === 'operator' && args[0] === 'closeProgram') await events.guardLegacyClose(args[1]?.id);
       if (method === 'operatorView') return { ...(await net.operatorView()), cases: await core.adminCall(owner, 'list') };
       return net[method](...args);
@@ -171,22 +173,88 @@ export async function buildHttp({ repo, data, payments, events, net, core, root,
     const url = new URL(req.url, origin);
     const chat = req.method === 'POST' && url.pathname === '/api/v1/demo/arbiter/chat';
     const handle = () => api(req.raw, url, req.body ?? {});
-    const [status, value] = await (chat ? handle() : enqueue(handle));
+    // Independent, version-checked evidence reads share a bounded dispatcher.
+    // Keep recommendation writes and audit snapshots in the original queue.
+    // /checks revalidates the binding and grants after collecting evidence.
+    // It must not block writes while other readers wait for Ganache.
+    const read = (req.method === 'GET' && url.pathname === '/api/v1/reviews/checks') ||
+      (req.method === 'POST' && /^\/api\/v1\/agents\/(arbiter|issuer)\/tools\/(get_|list_|check_)/.test(url.pathname));
+    const [status, value] = await (chat || read ? handle() : enqueue(handle));
     return reply.code(status).send(value);
   }
 
   function addRest(method, suffix, schema = {}) {
     app.route({ method, url: '/api/v1/' + suffix, bodyLimit: 16384, onRequest: restHeaders, schema: {
-      tags: [suffix.startsWith('arbiter/') ? 'Арбитр' : 'Telegram'],
+      tags: [suffix.startsWith('agents/') ? 'Агенты' : suffix.startsWith('arbiter/') ? 'Арбитр' : 'Telegram'],
       security: [{ bearerAuth: [] }], ...schema,
     }, handler: rest });
   }
 
+  const selection = Type.Array(Type.String({pattern:'^[a-zA-Z0-9._-]{1,70}$'}), {maxItems:128});
+  addRest('GET','subscriptions',{summary:'Активные подписки бота'});
+  addRest('GET','subscriptions/rewards',{summary:'Дочитать награды после квитанции или проверить одну операцию',
+    querystring:Type.Object({telegram_user_id:Text,after:Type.Optional(Type.String({pattern:'^(start|0x[0-9a-f]{64})$'})),
+      tx:Type.Optional(Type.String({pattern:'^0x[0-9a-f]{64}$'}))})});
+  addRest('GET','subscriptions/current',{querystring:Type.Object({telegram_user_id:Text})});
+  addRest('POST','subscriptions',{body:Type.Object({...PrivateChat, binding_id:Type.String({format:'uuid'}),
+    state:Type.Object({rewards:Type.Optional(selection), reviews:Type.Optional(selection),
+      followed:Type.Optional(selection)}, {additionalProperties:false})})});
   addRest('GET', 'wallet/balance', { querystring: TelegramQuery });
   addRest('GET', 'wallet/history', { querystring: TelegramQuery });
-  addRest('GET', 'reports', { querystring: TelegramQuery });
-  addRest('POST', 'reports', { body: Type.Object({ ...PrivateChat, text: Text, topic: Type.Optional(Text), ref: Type.Optional(Type.Union([Text, Type.Null()])) }) });
-  addRest('POST', 'links', { body: Type.Object({ ...PrivateChat, code: Text }) });
+  addRest('GET', 'reports', { querystring: Type.Object({ ...TelegramQuery.properties,
+    page: Type.Optional(Text), report_id: Type.Optional(Text), reply_code: Type.Optional(Text) }) });
+  addRest('GET', 'reports/programs', { querystring: TelegramQuery });
+  const venue=Type.Object({id:Type.String({maxLength:64,minLength:1}),
+    token:Type.String({pattern:'^[a-zA-Z0-9_-]{32}$'})},{additionalProperties:false});
+  addRest('POST','reports/venues',{summary:'Подтвердить предмет проверки по двум мероприятиям',
+    body:Type.Object({...PrivateChat,...venue.properties},{additionalProperties:false})});
+  const journalEntry=Type.Object({kind:Type.Union([Type.Literal('visit'),Type.Literal('assignment')]),
+    program:Integer,wallet:Address,version:Integer,role:Type.Optional(Integer),period:Type.Optional(Text),
+    complete:Type.Optional(Type.Boolean()),revoke:Type.Optional(Type.Boolean())},{additionalProperties:false});
+  addRest('POST','reviews/records',{summary:'Записать или отозвать подтверждения ответственного за мероприятие',
+    body:Type.Object({...PrivateChat,items:Type.Array(journalEntry,{minItems:1,maxItems:25})},{additionalProperties:false})});
+  addRest('POST', 'reports/choice', {
+    summary: 'Уточнить предмет обращения в Telegram или проверить имеющуюся квитанцию',
+    body: Type.Object({ ...PrivateChat, token: Type.String({pattern:'^[a-f0-9]{24}[A-Za-z0-9_-]{24}$'}) },
+      {additionalProperties:false}),
+  });
+  addRest('POST', 'reports/reply', { body: Type.Object({ ...PrivateChat, id: Text, revision: Text, text: Text }) });
+  for (const suffix of ['reviews', 'reviews/answered', 'reviews/checks'])
+    addRest('GET', suffix, { querystring: Type.Object({ telegram_user_id: Text, page: Type.Optional(Text) }) });
+  addRest('POST', 'reviews/reply', { body: Type.Object({ ...PrivateChat, token: Text, choice: Text, minutes: Type.Optional(Integer) }) });
+  addRest('POST', 'agents/:role/tools/:tool', { params: Type.Object({
+    role: Type.String({ pattern: '^(arbiter|issuer|auditor)$' }), tool: Type.String({ pattern: '^[a-z_]+$' }),
+  }), body: JsonObject });
+  addRest('POST', 'reports', { body: Type.Object({ ...PrivateChat, text: Text, venue: Type.Optional(venue), program: Type.Optional(Integer), topic: Type.Optional(Text), ref: Type.Optional(Type.Union([Text, Type.Null()])) }) });
+  // Only the Telegram Login service can attest an identity after OIDC confirmation.
+  // Never accept a wallet address or a client-supplied account from the browser.
+  app.post('/api/v1/links/confirm', { bodyLimit: 512, onRequest: restHeaders, schema: {
+    tags: ['Telegram'], security: [{ bearerAuth: [], studentCookie: [] }],
+    body: Type.Object(PrivateChat, { additionalProperties: false }),
+  } }, async (req, reply) => {
+    if (!process.env.PSH_TELEGRAM_LINK_TOKEN) return reply.code(503).send({ code: 'telegram_link_unavailable' });
+    authorize(req.raw, 'login', process.env);
+    const id = req.body.telegram_user_id;
+    if (req.headers.origin !== origin || !Number.isSafeInteger(id) || req.body.chat_id !== id)
+      return reply.code(403).send({ code: 'forbidden' });
+    try {
+      const status = await enqueue(() => repo.transaction(async tx => {
+        const owner = await tx.sessionOwner(readCookie(req));
+        if (!owner || !await tx.lockWallet(owner)) return 401;
+        const linked = await tx.linkedWallet(id);
+        if (linked) return linked === owner ? 200 : 409;
+        await tx.telegramLink(id, owner);
+        return 200;
+      }));
+      if (status === 200) return { linked: true };
+      return reply.code(status).send({ code: status === 401 ? 'login_required' : 'already_linked' });
+    } catch (error) {
+      // Concurrent requests for the same wallet or Telegram id are serialized by PostgreSQL.
+      if ((error.cause?.code ?? error.code) === '23505') return reply.code(409).send({ code: 'already_linked' });
+      throw error;
+    }
+  });
+  addRest('POST', 'links', { deprecated:true, body: Type.Object({ ...PrivateChat, code: Text }) });
   addRest('POST', 'demo/arbiter/chat', { body: Type.Object({ ...PrivateChat, question: Text,
     context: Type.Optional(Type.Union([JsonObject, Type.Null()])) }) });
   addRest('GET', 'arbiter/cases');

@@ -252,6 +252,9 @@ export function managementDb(pool) {
   return {
     bootstrapAdmin, inviteAdmin, activateAdmin, adminSession, deleteAdminSession, disableAdmin,
     adminByLogin: (login) => one(pool, 'SELECT * FROM admin_accounts WHERE login_normalized = $1 AND disabled_at IS NULL', [login]),
+    canIssue: async (id, program) => Boolean(await one(pool, `SELECT 1 FROM admin_accounts a
+      JOIN events e ON e.chain_program_id=$2 WHERE a.id=$1 AND a.disabled_at IS NULL
+      AND (a.can_manage_admins OR e.created_by=a.id)`, [id,program])),
     listAdmins: () => rows(pool, `SELECT ${adminFields} FROM admin_accounts ORDER BY created_at, id`),
     addAdminSession: (admin, token) => pool.query(`INSERT INTO admin_sessions (token_hash, admin_id, expires_at)
       VALUES ($1,$2,now() + interval '8 hours')`, [hash(token), admin]),

@@ -1,3 +1,4 @@
+import { permission } from '../scripts/agents/authorization.mjs';
 import { randomUUID } from 'node:crypto';
 import { ethers } from 'ethers';
 import { fail } from './management-db.mjs';
@@ -281,7 +282,7 @@ export function managedEvents({ data, repo, net, core, attendance, seedCount }) 
     return updated;
   }
 
-  async function attendanceAction(actor, action, key, reason, eventId) {
+  async function attendanceAction(actor, action, key, reason, eventId, draft) {
     const report = await repo.getReport(key);
     if (!report || report.key !== key) fail(404, 'event_report_not_found', 'Табель не найден');
     const event = await data.getEventByProgram(report.program);
@@ -289,6 +290,8 @@ export function managedEvents({ data, repo, net, core, attendance, seedCount }) 
     if (!canReview(event)) fail(409, 'event_reports_unavailable', 'Приём табелей закрыт');
     const cases = relatedCases(report, await repo.attendanceCases(report.program));
     const decision = decisionFor(report, cases);
+    if (event && data.canIssue && !await data.canIssue(actor,report.program))
+      fail(403,'event_access_required','Подтверждать участие может создатель мероприятия или главный администратор');
     if (action === 'reject') {
       if (!['pending', 'review'].includes(report.status)) fail(409, 'report_already_processed', 'Табель уже обработан');
       if (!reason?.trim()) fail(422, 'report_rejection_reason_required', 'Укажите причину отклонения');
@@ -299,7 +302,7 @@ export function managedEvents({ data, repo, net, core, attendance, seedCount }) 
       return core.adminCall(actor, 'approve', { id: decision.id });
     }
     if (analysisPending(event, decision) || (decision && ['awaiting_approval', 'paying', 'approved', 'already_paid'].includes(decision.status))) return decision;
-    return core.adminCall(actor, event ? 'confirmEventReport' : 'confirmReport', { key, program: report.program });
+    return core.adminCall(actor, event ? 'confirmEventReport' : 'confirmReport', { key, program: report.program, draft });
   }
 
   async function listAttendance() {
@@ -331,7 +334,16 @@ export function managedEvents({ data, repo, net, core, attendance, seedCount }) 
     }));
     return {
       ...event, ...details, participants,
-      reports: reports.map((report) => reportView(report, relatedCases(report, cases), event, profiles.get(report.member))),
+      reports: await Promise.all(reports.map(async report=>{
+        const related=relatedCases(report,cases);
+        const row=reportView(report,related,event,profiles.get(report.member));
+        const decision=decisionFor(report,related);
+        if (row.actions.pay && decision?.source==='event_attendance') {
+          row.revision=decision.evidence.revision;
+          row.authorized_until=(await permission(repo,decision))?.expires;
+        }
+        return row;
+      })),
     };
   }
 
