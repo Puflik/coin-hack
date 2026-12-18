@@ -78,7 +78,56 @@
   const orderItems = (items) => `<div class="kv">${items.map((item) => `<div class="kv-row">
     <dt>${esc(item.title)} × ${item.quantity}<br><small>${esc(item.pickup_location)}${item.pickup_details ? ' · ' + esc(item.pickup_details) : ''}</small></dt>
     <dd>${formatMoney(item.unit_price_psh * item.quantity)}</dd></div>`).join('')}</div>`;
+  let qrTimer;
+  PSH.screens.studentQr = {
+    title: 'Мой QR-код', nav: 'profile', auth: true,
+    render: () => `<div class="page page-enter"><div class="container" style="max-width:30rem">
+      ${heading('Мой QR-код', '<a class="btn btn--soft" href="#/profile">Профиль</a>')}
+      <article class="card" style="text-align:center">
+        <p>Покажите код организатору на мероприятии или при получении заказа.</p>
+        <canvas width="520" height="520" style="width:100%;max-width:22rem;height:auto" aria-label="QR-код студента"></canvas>
+        <p class="muted small" data-timer>Загрузка…</p>
+        <button class="btn btn--soft mt-4" data-refresh>Обновить код</button>
+      </article></div></div>`,
+    mount(root) {
+      clearTimeout(qrTimer);
+      const canvas = root.querySelector('canvas');
+      const label = root.querySelector('[data-timer]');
+      const refresh = root.querySelector('[data-refresh]');
+      async function generate() {
+        clearTimeout(qrTimer);
+        refresh.disabled = true;
+        canvas.hidden = true;
+        label.textContent = 'Обновляем код…';
+        try {
+          const started = Date.now();
+          const { token } = await api('/student/qr', 'POST');
+          if (!canvas.isConnected) return;
+          PSH.ui.drawQR(canvas, token);
+          canvas.hidden = false;
+          function tick() {
+            if (!canvas.isConnected) return;
+            const left = Math.ceil((started + 59000 - Date.now()) / 1000);
+            if (left <= 0) return generate();
+            label.textContent = 'Обновится через ' + left + ' с';
+            qrTimer = setTimeout(tick, 1000);
+          }
+          tick();
+        } catch (error) {
+          label.textContent = error.status === 401 ? 'Войдите в аккаунт студента' : error.message;
+        } finally {
+          refresh.disabled = false;
+        }
+      }
+      refresh.onclick = generate;
+      generate();
+    },
+    unmount() { clearTimeout(qrTimer); },
+  };
+
+  const qrLink = '<a class="btn btn--primary" href="#/qr">Мой QR-код</a>';
   const pickupNotice = (order) => {
+    if (order.picked_up_at) return '<p>Получен ' + date(order.picked_up_at) + '</p>';
     if (order.status !== 'paid') return '';
     const addresses = [...new Set(order.items.map((item) => item.pickup_location))];
     return addresses.map((address) => {
@@ -93,7 +142,7 @@
     <div class="order-card__top"><div><b>${esc(order.items.map((item) => item.title).join(', '))}</b>
       <div class="muted small">${date(order.created_at)}</div>
       <div class="small"><b class="num">${formatMoney(order.total_psh)}</b></div></div>
-      ${PSH.ui.badge(order.status === 'failed' ? 'err' : 'wait', states[order.status])}</div>
+      ${order.picked_up_at ? PSH.ui.badge('ok', 'Выдан') : PSH.ui.badge(order.status === 'failed' ? 'err' : 'wait', states[order.status])}</div>
     ${pickupNotice(order)}</a>`;
 
   PSH.screens.shop = {
@@ -221,7 +270,7 @@
         const products = PSH.model.items();
         const chainStatuses = { 1: 'paid', 2: 'issued', 3: 'refunded' };
         const entries = [
-          ...orders.map((order) => ({ status: order.status, time: Date.parse(order.created_at), card: () => shopOrderCard(order) })),
+          ...orders.map((order) => ({ status: order.picked_up_at ? 'issued' : order.status, time: Date.parse(order.created_at), card: () => shopOrderCard(order) })),
           ...PSH.store.snap.orders.map((order) => ({
             status: chainStatuses[order.stage], time: order.created * 1000,
             card: () => PSH.comp.chainOrderCard(order, products[order.item]),
@@ -245,8 +294,9 @@
       load(root, () => api('/student/orders/' + encodeURIComponent(params.id)), (order) => {
         const payment = PSH.store.snap.history.find((entry) => entry.tx === order.payment_tx_hash && entry.delta < 0);
         return `<article class="card">
-        <h2>${states[order.status] || 'Ожидает подписи'}</h2><p>Номер ${esc(order.id)}</p>
+        <h2>${order.picked_up_at ? 'Выдан' : states[order.status] || 'Ожидает подписи'}</h2><p>Номер ${esc(order.id)}</p>
         ${pickupNotice(order)}
+        ${order.status === 'paid' && !order.picked_up_at ? qrLink : ''}
         ${orderItems(order.items)}<p><b>Итого ${formatMoney(order.total_psh)}</b></p>
         ${order.payment_tx_hash ? `<p class="small break">Транзакция ${esc(order.payment_tx_hash)}</p>` : ''}
         ${order.payment_receipt ? `<p class="small">Блок ${num(order.payment_receipt.block)}</p>` : ''}
@@ -307,7 +357,8 @@
     let action = '';
     if (chosen) {
       action = `<p><b>Вы записаны</b> · ${esc(chosen.name)}</p>
-        ${event.enrollment_open && !event.enrollment.paid && !['pending', 'review'].includes(event.enrollment.report?.status)
+        ${event.enrollment.checked_in_at ? '<p>Присутствие отмечено · ' + date(event.enrollment.checked_in_at) + '</p>' : qrLink}
+        ${!event.enrollment.checked_in_at && event.enrollment_open && !event.enrollment.paid && !['pending', 'review'].includes(event.enrollment.report?.status)
           ? '<button class="btn btn--soft" type="button" data-event-withdraw>Отменить запись</button>' : ''}
         ${attendanceForm(event, chosen)}`;
     } else if (event.enrollment_open && available.length) {

@@ -6,6 +6,7 @@
     { "idx": 1, "version": "7", "when": 1780012800001, "tag": "0001_management", "breakpoints": true },
     { "idx": 2, "version": "7", "when": 1780012800002, "tag": "0002_event_programs", "breakpoints": true },
     { "idx": 3, "version": "7", "when": 1780012800003, "tag": "0003_telegram_and_resolutions", "breakpoints": true },
-    { "idx": 4, "version": "7", "when": 1780012800004, "tag": "0004_dispute_evidence", "breakpoints": true }
+    { "idx": 4, "version": "7", "when": 1780012800004, "tag": "0004_dispute_evidence", "breakpoints": true },
+    { "idx": 5, "version": "7", "when": 1780012800005, "tag": "0005_student_qr", "breakpoints": true }
   ]
 }

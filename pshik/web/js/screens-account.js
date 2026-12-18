@@ -196,6 +196,7 @@ PSH.uiState = PSH.uiState || {};
               <div class="row gap-2 wrap mt-2">${me.active ? badge('ok', 'Допущен советом') : badge('err', 'Приостановлен')} ${PSH.wallet.unlocked() ? badge('green', 'Ключ разблокирован') : badge('outline', 'Ключ заблокирован')}</div>
             </div>
           </div>
+          <a class="btn btn--primary mt-4" href="#/qr">Мой QR-код</a>
           <div class="stats mt-6">
             <div class="stat"><div class="stat__label">Доступно</div><div class="stat__value num">${num(me.balance)}</div></div>
             <div class="stat"><div class="stat__label">Резерв</div><div class="stat__value num">${num(me.held)}</div></div>

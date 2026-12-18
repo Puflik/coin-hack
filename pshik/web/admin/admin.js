@@ -119,6 +119,8 @@ async function renderCatalog(collection) {
   const items = await api('/' + collection);
   const event = collection === 'events';
   const content = document.createElement('div');
+  const markButton = (item) => item.status === 'draft' || item.chain_pending ? ''
+    : `<button data-mark="${item.id}">Отметить студента</button>`;
   content.innerHTML = `<h2>${event ? 'Мероприятия' : 'Товары'}</h2>
     <button class="primary" type="button" data-create>${event ? 'Создать мероприятие' : 'Создать товар'}</button>
     ${list(items, (item) => `<article>${item.photo_url ? `<img src="${escape(item.photo_url)}" alt="" loading="lazy">` : ''}
@@ -128,7 +130,7 @@ async function renderCatalog(collection) {
       <div class="actions">${event ? `<button data-event="${item.id}">Открыть</button>` : ''}
         ${item.status === 'archived' ? '' : `
           <button data-edit="${item.id}">Редактировать</button>
-          ${event ? `<button data-mark="${item.id}">Отметить студента</button>` : `<button data-stock="${item.id}">Пополнить</button>`}
+          ${event ? markButton(item) : `<button data-stock="${item.id}">Пополнить</button>`}
           <button data-archive="${item.id}">В архив</button>`}</div></article>`)}`;
   content.querySelector('[data-create]').onclick = () => edit(collection);
   content.onclick = (click) => {
@@ -327,17 +329,15 @@ async function openEvent(id, scanner = false) {
       : event.roles.some((role) => role.rate_psh > 0) ? '<p>Бюджет ещё не зарезервирован. Откройте редактирование и сохраните мероприятие в статусе «Опубликовано».</p>' : ''}
     ${event.chain_pending ? '<p>Операция ожидает подтверждения сети.</p><button data-refresh>Обновить</button>' : ''}
     ${event.status === 'archived' || event.chain_pending ? '' : `<div class="actions">
-      <button data-edit>Редактировать</button><button data-scanner>Отметить студента</button>
+      <button data-edit>Редактировать</button>${event.status === 'draft' ? '' : '<button data-scanner>Отметить студента</button>'}
     </div>`}
-    <h3>Участники · ${event.participants.length}</h3>
+    <h3>Отмечено · ${event.participants.filter((entry) => entry.checked_in_at).length} из ${event.participants.length}</h3>
     ${list(event.participants, (entry) => `<article><h3>${escape(entry.display_name || entry.address)}</h3>
       <p>${escape(roleOf(entry.role_position))}${entry.group_name ? ' · ' + escape(entry.group_name) : ''}</p>
+      ${entry.checked_in_at ? `<p>Присутствие отмечено · ${date(entry.checked_in_at)}</p>` : ''}
       ${entry.paid ? '<small>Начислено</small>' : ''}</article>`)}
     <section data-issuer></section>
-    <h3>Табели</h3>${list(event.reports, (report) => reportCard(report))}
-    <dialog aria-labelledby="scanner-title"><h3 id="scanner-title">Отметить студента</h3>
-      <p>${escape(event.title)}</p><p class="scanner-preview">Здесь будет сканер QR участника</p>
-      <form method="dialog"><button>Закрыть</button></form></dialog>`;
+    <h3>Табели</h3>${list(event.reports, (report) => reportCard(report))}`;
   if (event.can_issue && event.reports.some(r=>r.actions.confirm))
     bindIssuer(content.querySelector('[data-issuer]'),id);
   if (event.reviewers) {
@@ -360,11 +360,22 @@ async function openEvent(id, scanner = false) {
   content.querySelector('[data-back]').onclick = () => openSection('events');
   content.querySelector('[data-refresh]')?.addEventListener('click', () => openEvent(id));
   content.querySelector('[data-edit]')?.addEventListener('click', () => edit('events', event));
-  const dialog = content.querySelector('dialog');
-  content.querySelector('[data-scanner]')?.addEventListener('click', () => dialog.showModal());
+  const mark = () => scanStudent(event.title, async (token, dialog, label) => {
+    const student = await api('/events/' + id + '/check-in', 'POST', { token });
+    label.textContent = 'Присутствие отмечено · ' + studentName(student);
+    if (version === sectionVersion) await openEvent(id);
+    const next = document.createElement('button');
+    next.textContent = 'Следующий студент';
+    next.onclick = () => {
+      dialog.close();
+      section.querySelector('[data-scanner]')?.click();
+    };
+    dialog.querySelector('[data-result]').append(next);
+  });
+  content.querySelector('[data-scanner]')?.addEventListener('click', mark);
   bindAttendanceActions(content, '/events/' + id + '/reports', () => openEvent(id));
   section.replaceChildren(content);
-  if (scanner && content.querySelector('[data-scanner]')) dialog.showModal();
+  if (scanner && content.querySelector('[data-scanner]')) mark();
 }
 
 async function renderAccounts() {
@@ -405,28 +416,53 @@ async function renderAccounts() {
   return content;
 }
 
+function studentName(student) {
+  return [student.display_name, student.group_name].filter(Boolean).join(' · ');
+}
+
+function orderSummary(order) {
+  return `<h3>Заказ ${escape(order.id)}</h3>
+    <p>${order.picked_up_at ? 'Выдан ' + date(order.picked_up_at) : order.status === 'paid' ? 'К выдаче' : status(order.status)} · ${escape(order.total_psh)} PSH</p>
+    ${order.items.map((item) => `<p>${escape(item.title)} × ${item.quantity} · ${escape(item.pickup_location)}</p>`).join('')}
+    <small>${date(order.created_at)}</small>`;
+}
+
 async function renderOrders() {
   const orders = await api('/orders');
   const content = document.createElement('div');
-  content.innerHTML = `<h2>Заказы</h2>${list(orders, (order) => `<article>
-    <h3>Заказ ${escape(order.id)}</h3>
-    <p>${order.status === 'paid' ? 'К выдаче' : status(order.status)} · ${escape(order.total_psh)} PSH</p>
-    <div>${order.items.map((item) => `<p>${escape(item.title)} × ${item.quantity} · ${escape(item.pickup_location)}</p>`).join('')}</div>
-    <small>${date(order.created_at)}</small>
-    ${order.status === 'paid' ? `<div class="actions"><button type="button" data-order-scan="${escape(order.id)}">Сканировать QR</button></div>` : ''}
-    </article>`)}
-    <dialog aria-labelledby="order-scanner-title"><h3 id="order-scanner-title">Сканировать QR заказа</h3>
-      <p data-scanner-order></p><p class="scanner-preview">Здесь будет сканер QR для выдачи заказа</p>
-      <form method="dialog"><button>Закрыть</button></form></dialog>`;
-  const dialog = content.querySelector('dialog');
-  content.addEventListener('click', (click) => {
-    const id = click.target.closest('[data-order-scan]')?.dataset.orderScan;
-    if (!id) return;
-    const order = orders.find((entry) => entry.id === id);
-    if (!order) return;
-    dialog.querySelector('[data-scanner-order]').textContent = order.items.map((item) => item.title).join(', ');
-    dialog.showModal();
-  });
+  content.innerHTML = `<h2>Заказы</h2><button data-order-scan="">Сканировать QR студента</button>
+    ${list(orders, (order) => `<article>${orderSummary(order)}
+      ${order.status === 'paid' && !order.picked_up_at ? `<div class="actions"><button data-order-scan="${escape(order.id)}">Сканировать QR</button></div>` : ''}
+    </article>`)}`;
+  content.onclick = (click) => {
+    const button = click.target.closest('[data-order-scan]');
+    if (!button) return;
+    const id = button.dataset.orderScan;
+    scanStudent('Выдача заказов', async (token, dialog, label) => {
+      const result = await api('/orders/by-qr', 'POST', { token });
+      const ready = result.orders.filter((order) => !id || order.id === id);
+      if (!ready.length && id) throw new Error('Этот заказ недоступен для выдачи данному студенту');
+      label.textContent = studentName(result.student) + (ready.length ? ' · Сверьте получателя и состав заказа' : ' · Нет заказов к выдаче');
+      const output = dialog.querySelector('[data-result]');
+      for (const order of ready) {
+        const card = document.createElement('article');
+        card.innerHTML = orderSummary(order) + '<div class="actions"><button>Выдать заказ</button></div><p role="status"></p>';
+        const confirm = card.querySelector('button');
+        confirm.onclick = async () => {
+          confirm.disabled = true;
+          try {
+            const issued = await api('/orders/' + order.id + '/pickup', 'POST', { confirmation: order.confirmation.token });
+            card.textContent = 'Заказ выдан · ' + date(issued.picked_up_at);
+            await openSection('orders');
+          } catch (error) {
+            card.querySelector('[role=status]').textContent = error.message;
+            confirm.disabled = false;
+          }
+        };
+        output.append(card);
+      }
+    });
+  };
   return content;
 }
 

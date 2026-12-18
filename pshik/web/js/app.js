@@ -30,6 +30,7 @@ window.PSH = window.PSH || {};
     { re: /^#\/orders\/(\d+)$/, screen: 'order', key: 'id' },
     { re: /^#\/(?:shop\/)?orders\/([^/]+)$/, screen: 'shopOrder', key: 'id' },
     { re: /^#\/join$/, screen: 'join' },
+    { re: /^#\/qr$/, screen: 'studentQr' },
     { re: /^#\/profile$/, screen: 'profile' },
     { re: /^#\/inbox$/, screen: 'inbox' },
     { re: /^#\/support$/, screen: 'support' },
@@ -200,6 +201,7 @@ window.PSH = window.PSH || {};
 
   /** Перерисовка. soft — фоновое обновление: не мешаем вводу и открытой шторке. */
   PSH.render = function (soft) {
+    if (soft && current?.screen === PSH.screens.studentQr && PSH.model.joined()) return;
     if (soft && document.querySelector('[data-form="join"], #login-form')) return;
     if (soft && (editing() || document.querySelector('.sheet-overlay'))) {
       deferred = true;
