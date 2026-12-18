@@ -10,7 +10,7 @@ import { date } from "@/lib/student-wallet";
 import { useSession } from "@/hooks/use-session";
 import { Confirm, Login, Notice } from "@/components/campus";
 
-const topics: Record<string,string> = { reward: "Начисление за мероприятие", order: "Заказ", transfer: "Перевод", other: "Другое" };
+const topics: Record<string,string> = { reward: "Начисление за мероприятие", order: "Заказ", other: "Другое" };
 const states: Record<string,string> = { resolved: "Решено", rejected: "Отклонено", waiting_organizer: "Ожидает организатора",
   paying: "Проверка выплаты", in_review: "На проверке", awaiting_approval: "Ждёт выплаты", already_paid: "Уже выплачено", approved: "Начислено", needs_review: "На ручной проверке" };
 const path = "v1/student/appeals";
@@ -39,7 +39,7 @@ function Conversation({ address, onAppeal }: { address:string; onAppeal:(topic:s
   }, [lines, busy]);
   return <div className="conversation">
     <div className="conversation-log" role="log" ref={transcript}>
-      <p>Привет! Я арбитр. Помогу разобраться с балансом, переводом или наградой за участие.</p>
+      <p>Привет! Я арбитр. Помогу разобраться с балансом, заказом или наградой за участие.</p>
       {lines.map((line,i) => <p key={i} className={line.mine ? "mine" : ""}>{line.text}</p>)}
       {busy && <p>Проверяю…</p>}
     </div>
@@ -75,7 +75,10 @@ function Conversation({ address, onAppeal }: { address:string; onAppeal:(topic:s
         setContext(response.context);
         const route = response.context?.topic;
         let answer = response.answer;
-        if (route === "dispute" && typeof response.context?.dispute_topic === "string" && Object.hasOwn(topics,response.context.dispute_topic)) {
+        if (route === "dispute" && response.context?.dispute_topic === "transfer") {
+          setClaimText("");
+          answer = "Переводы другим участникам не оспариваются. Проверьте сумму и адрес получателя в истории кошелька.";
+        } else if (route === "dispute" && typeof response.context?.dispute_topic === "string" && Object.hasOwn(topics,response.context.dispute_topic)) {
           const nextTopic=response.context.dispute_topic;
           const nextMissing=nextTopic === "reward" && response.context?.reward_subject === "missing";
           claimId.current=""; setClaimText(question); setClaimTopic(nextTopic); setMissing(nextMissing); setProgram("");
@@ -151,7 +154,7 @@ export function Support({ floating = false, visible = true }: { floating?:boolea
       <Notice error={list.error} retry={list.refetch} />
       {list.data?.length === 0 && <p>Обращений пока нет.</p>}
       {list.data?.map(a => <article className="card mt-3" key={a.id}>
-        <div className="row-2"><b>{topics[a.topic] || a.topic}</b><span className="badge badge--outline">{states[a.status] || "В работе"}</span></div>
+        <div className="row-2"><b>{a.topic === "transfer" ? "Перевод" : topics[a.topic] || a.topic}</b><span className="badge badge--outline">{states[a.status] || "В работе"}</span></div>
         <p className="small muted">№ {a.id.slice(0,8)}</p><p>{a.text}</p><p>{a.answer}</p><p>{a.review?.model_explanation || a.review?.explanation}</p>
         {a.status === "approved" && <p>Начислено {a.amount} PSH</p>}
         <p className="micro muted break-all">{date(a.createdAt)} {a.ref}</p>

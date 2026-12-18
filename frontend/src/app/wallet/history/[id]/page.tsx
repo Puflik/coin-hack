@@ -40,7 +40,7 @@ export default function Receipt() {
         <Row label="Хеш операции"><Copy className="linklike hash" value={e.tx}>{short(e.tx)}</Copy></Row>
         {network.data && <Row label="Контракт">{short(network.data.contract)} · сеть {network.data.chainId}</Row>}
       </dl>
-      <a className="btn btn--ghost btn--sm mt-6" href={"/support?ref=" + e.tx}>Обращение в поддержку</a>
+      {e.kind !== "transfer" && <a className="btn btn--ghost btn--sm mt-6" href={"/support?ref=" + e.tx}>Обращение в поддержку</a>}
     </div>
   </div>;
 }
