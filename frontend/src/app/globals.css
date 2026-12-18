@@ -45,3 +45,37 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
 }
+
+.arbiter-fab, .arbiter-panel {
+  position: fixed; inset: auto 22px 22px auto; margin: 0;
+  box-shadow: 0 10px 38px #30221330; border: 0;
+}
+.arbiter-fab {
+  z-index: 45; background: #406c39; color: white; border-radius: 50%;
+  display: grid; place-items: center; width: 54px; height: 54px; cursor: pointer;
+}
+.arbiter-fab:hover { background: #2f532a; }
+.arbiter-panel {
+  padding: 0; width: min(402px, calc(100vw - 24px)); max-width: none;
+  background: #fffaf3; color: #382a20; border-radius: 24px;
+  max-height: calc(100dvh - 32px); overscroll-behavior: contain;
+}
+.arbiter-panel::backdrop { background: #251b102b; }
+.arbiter-inner { padding: 18px; }
+.arbiter-panel .btn-icon, .page--wallet .arbiter-panel h2 { color: #382a20; }
+.page--wallet .arbiter-panel .btn-icon { background: #f0ebdc; color: #382a20; }
+.arbiter-panel .input { color: #382a20; background: white; border: 1px solid #dfdacd; }
+.arbiter-content { overflow-wrap: anywhere; }
+.arbiter-content [hidden] { display: none; }
+.arbiter-tabs { display: flex; gap: 4px; flex-wrap: wrap; margin: 12px 0; }
+.arbiter-tabs button { font: inherit; font-size: 13px; font-weight: 500; border: 0; background: #f0ebdc; color: #382a20; border-radius: 20px; padding: 8px 10px; cursor: pointer; }
+.arbiter-tabs button[aria-pressed=true] { color: white; background: #406c39; }
+.conversation-log { display: flex; flex-direction: column; gap: 10px; padding: 8px 0; margin-bottom: 12px; height: clamp(140px, 38dvh, 360px); overflow: auto; }
+.conversation-log p { margin: 0; background: #eef1d9; color: #30271f; border-radius: 16px 16px 16px 4px; padding: 12px; max-width: 88%; align-self: flex-start; white-space: pre-wrap; }
+.conversation-log .mine { align-self: flex-end; color: white; background: #406c39; border-radius: 16px 16px 4px 16px; }
+.question { display: flex; gap: 8px; margin-top: 12px; }
+.question .input { min-width: 0; }
+@media (max-width: 1079px) {
+  .arbiter-fab { bottom: calc(var(--tabbar-h) + 14px + env(safe-area-inset-bottom)); right: 16px; }
+  .arbiter-panel { bottom: calc(12px + env(safe-area-inset-bottom)); right: 12px; }
+}

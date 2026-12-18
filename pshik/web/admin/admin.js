@@ -545,19 +545,60 @@ async function renderExplorer(query) {
   return content;
 }
 
+const caseTopics = { reward:'Начисление за мероприятие', order:'Заказ', transfer:'Перевод', other:'Другое' };
+function caseCard(item) {
+  const active = ['open','waiting_organizer','needs_review','in_review','awaiting_approval'].includes(item.status);
+  const processing = item.automatic || (item.status === 'in_review' && item.evidence && Date.now() / 1000 - item.createdAt < 240);
+  const manual = active && !processing;
+  const options = item.options.filter(report => report.status === 'pending' && report.amount > 0);
+  const outcome = manual ? 'Нужно решение администратора' : status(item.status);
+  const note = item.arbiterComment || (!item.checkedBy && (item.review?.model_explanation || item.review?.explanation)) ||
+    (processing ? 'Сверяю табель и историю начислений.' : manual
+      ? 'Недостаточно данных для автоматического решения. Проверьте обращение вручную.'
+      : (item.checkedBy ? 'Обращение рассмотрел администратор.' : item.answer));
+  return `<article ${manual ? 'class="case-active"' : ''}>
+    <h3 title="${escape(item.id)}">Обращение № ${escape(item.id.slice(0,8))} · ${escape(caseTopics[item.topic] || item.topic)}</h3>
+    <small>${date(item.createdAt * 1000)} · ${item.source === 'telegram' ? 'Telegram' : 'Сайт'}</small>
+    <p>${escape(item.text)}</p>
+    <p><small>${escape(item.address)} ${escape(item.ref)}</small></p>
+    <p><b>Результат</b> · ${outcome} ${item.amount != null ? '· '+escape(item.amount)+' PSH' : ''}</p>
+    <p><b>Арбитр</b> · ${escape(note || 'Комментария нет')}</p>
+    ${item.answer && note !== item.answer ? `<p><b>Решение</b> · ${escape(item.answer)}</p>` : ''}
+    ${item.tx ? `<p><code>${escape(item.tx)}</code></p>` : ''}
+    ${manual ? `<form data-case="${escape(item.id)}">
+      ${options.length ? `<label>Операция эмитента<select name="report">
+        <option value="">Выберите табель для начисления</option>
+        ${options.map(r=>`<option value="${escape(r.key)}" data-version="${escape(r.version)}">${escape(r.title)} · ${r.minutes} мин · ${r.amount} PSH</option>`).join('')}
+      </select></label>` : '<small>Нет доступного табеля для начисления.</small>'}
+      <label>Решение администратора<textarea name="reason" placeholder="Опишите операцию и её основание или причину закрытия" rows="2" required maxlength="400"></textarea></label>
+      <div class="actions">${options.length ? '<button value="issue">Передать эмитенту</button>' : ''}
+        <button value="resolve">Закрыть без выплаты</button></div>
+    </form>` : ''}</article>`;
+}
+
 function bindCaseActions(content) {
-  content.onclick = (event) => {
-    const button = event.target.closest('button[data-action]');
-    if (!button) return;
-    const { action, id } = button.dataset;
-    const reportKey = button.closest('article').querySelector('select')?.value;
-    const reason = action === 'resolve' ? prompt('Почему обращение закрывается без выплаты? До 400 символов.')?.trim() : undefined;
-    if (action === 'resolve' && !reason) return;
-    if (action === 'approve' && !confirm('Подтвердить выплату листиков?')) return;
+  content.onsubmit = (event) => {
+    event.preventDefault();
+    const form = event.target;
+    const button = event.submitter;
+    if (!button || form.dataset.busy) return;
+    const action = button.value;
+    const reason = form.elements.reason.value.trim();
+    if (!reason) return message('Напишите решение.', true);
+    const body = {action,reason};
+    if (action === 'issue') {
+      const option = form.elements.report.selectedOptions[0];
+      if (!option.value) return message('Выберите табель.',true);
+      if (!confirm('Подтвердить начисление по табелю «' + option.textContent + '»?')) return;
+      Object.assign(body,{key:option.value,version:option.dataset.version});
+    }
+    form.dataset.busy = '1';
     perform(button, async () => {
-      await api('/cases/' + encodeURIComponent(id) + '/actions', 'POST', { action, reason, ...(reportKey && { key: reportKey }) });
-      await openSection('cases');
-      message('Действие выполнено');
+      try {
+        const result = await api('/cases/' + encodeURIComponent(form.dataset.case) + '/actions', 'POST', body);
+        await openSection('cases');
+        message(status(result.status));
+      } finally { delete form.dataset.busy; }
     });
   };
 }
@@ -570,7 +611,10 @@ async function renderSection(name, query) {
   if (name === 'explorer') return renderExplorer(query);
   const content = document.createElement('div');
   if (name === 'overview') {
-    const groups = await Promise.all(overviewItems.map(async ([key, title]) => [key, title, (await api('/' + key)).length]));
+    const groups = await Promise.all(overviewItems.map(async ([key, title]) => {
+      const items = await api('/' + key);
+      return [key, title, key === 'cases' ? items.filter(c => ['site','telegram'].includes(c.source)).length : items.length];
+    }));
     content.innerHTML = `<h2>Обзор</h2><div class="grid">${groups.map(([key, title, count]) =>
       `<button data-overview="${key}">${title} · ${count}</button>`).join('')}</div>`;
     content.onclick = (click) => { if (click.target.dataset.overview) openSection(click.target.dataset.overview); };
@@ -582,23 +626,21 @@ async function renderSection(name, query) {
       ${list(state.members, (member) => `<article><h3>${escape(member.name)}</h3>
         <p>${escape(member.address)}</p><p>${member.balance} PSH · ${member.active ? 'Допущен' : 'Приостановлен'}</p></article>`)}`;
   } else {
-    const rows = await api('/' + name);
+    const items = await api('/' + name);
+    const rows = name === 'cases' ? items.filter(item => ['site','telegram'].includes(item.source)) : items;
     const renderers = {
       attendance: (report) => reportCard(report, true),
-      cases: (item) => `<article><h3>Обращение ${escape(item.id)}</h3><p>${escape(item.text)}</p><small>${status(item.status)}</small>
-        ${item.answer ? `<p>${escape(item.answer)}</p>` : ''}
-        ${['site','telegram'].includes(item.source) && ['open','waiting_organizer','in_review','needs_review','awaiting_approval'].includes(item.status)
-          ? `<button data-action="resolve" data-id="${escape(item.id)}">Закрыть с пояснением без выплаты</button>` : ''}
-        ${item.review ? `<p>${escape(item.review.explanation)}</p>` : ''}
-        ${item.status === 'awaiting_approval' ? `<button data-action="approve" data-id="${escape(item.id)}">Выплатить ${item.evidence?.expected ?? ''} PSH</button>` : ''}
-        ${(['open', 'waiting_organizer', 'needs_review'].includes(item.status) || (item.status === 'in_review' && !item.evidence)) && item.options.length ? `
-          <label>Табель<select>${item.options.map((report) => `<option value="${escape(report.key)}">${escape(report.title)} · ${report.minutes} мин</option>`).join('')}</select></label>
-          <button data-action="confirm" data-id="${escape(item.id)}">Подтвердить табель</button>` : ''}
-        ${['in_review', 'awaiting_approval'].includes(item.status) ? `<button data-action="manual" data-id="${escape(item.id)}">На ручную проверку</button>` : ''}</article>`,
+      cases: caseCard,
     };
     content.innerHTML = `<h2>${titles[name]}</h2>${list(rows, renderers[name])}`;
     if (name === 'attendance') bindAttendanceActions(content, '/attendance', () => openSection('attendance'));
-    if (name === 'cases') bindCaseActions(content);
+    if (name === 'cases') {
+      const refresh = document.createElement('button');
+      refresh.textContent = 'Обновить';
+      refresh.onclick = () => openSection('cases');
+      content.querySelector('h2').after(refresh);
+      bindCaseActions(content);
+    }
   }
   return content;
 }

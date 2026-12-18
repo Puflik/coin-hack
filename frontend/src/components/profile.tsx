@@ -74,7 +74,7 @@ export function Profile({ origin }: { origin: string }) {
               location.replace("/login");
             }} />
           </details>
-        </> : tg ? "Telegram не подключён" : status.isPending ? "Проверяем Telegram…" :
+        </> : tg ? <a href="/telegram/login" className="btn btn--soft">Подключить Telegram</a> : status.isPending ? "Проверяем Telegram…" :
           <Notice error={status.error} retry={status.refetch} />}
       </div>
     </>}

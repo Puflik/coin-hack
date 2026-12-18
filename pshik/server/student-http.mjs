@@ -33,7 +33,7 @@ function transaction(entry, snapshot) {
   return result;
 }
 
-export function studentRoutes({ route, repo, data, net, call, enqueue, enrollments }) {
+export function studentRoutes({ route, repo, data, net, call, enqueue, enrollments, core }) {
   const abi = new ethers.Interface(net.abi);
   const signing = async wallet => ({ chainId: net.chainId, contract: net.address, nonce: await net.nonce(wallet),
     gasPrice: 0, gasLimit: 3000000, type: 0 });
@@ -131,8 +131,20 @@ export function studentRoutes({ route, repo, data, net, call, enqueue, enrollmen
       fail(422, 'transfer_rejected', 'Перевод отклонён. Проверьте сумму, адрес и номер транзакции.');
     }
   });
+  route('POST', '/student/arbiter/chat', 'student', 'Задать вопрос арбитру без создания обращения',
+    { body: object({ question: text(1000), context: Type.Optional(Type.Object({}, { additionalProperties:true })) }) },
+    async (req, _reply, wallet) => {
+      const snap = await net.snapshot(wallet);
+      const descriptions = { grant:'Начисление', transfer:'Перевод', 'order-payment':'Оплата заказа',
+        reward:'Награда за участие', order:'Оплата заказа', 'order-refund':'Возврат за заказ', sale:'Выручка' };
+      const transactions = snap.history.slice(0,10).map(row => ({
+        occurred_at:new Date(row.time * 1000).toISOString(), amount:row.delta,
+        description:descriptions[row.kind] || 'Операция PSH', kind:row.kind,
+      }));
+      return core.askArbiter('/internal/pshik/chat', { ...req.body, balance:snap.me.balance, transactions });
+    });
   route('GET', '/student/appeals', 'student', 'Мои обращения', {},
-    (_req, _reply, wallet) => repo.listCases({ wallet }));
+    async (_req, _reply, wallet) => (await repo.listCases({ wallet })).filter(c => ['site','telegram'].includes(c.source)));
   route('GET', '/student/appeals/:id', 'student', 'Карточка обращения', { params: object({ id: text(128) }) },
     async (req, _reply, wallet) => {
       const item = await repo.getCase(req.params.id);
@@ -140,7 +152,7 @@ export function studentRoutes({ route, repo, data, net, call, enqueue, enrollmen
       return item;
     });
   route('POST', '/student/appeals', 'student', 'Отправить обращение', {
-    body: object({ text: text(1000), requestId: Type.Optional(text(100)), ref: Type.Optional(Type.String({ maxLength: 240 })),
+    body: object({ text: text(1000), requestId: Type.Optional(text(100)), ref: Type.Optional(Type.String({ maxLength: 120 })),
       topic: Type.Optional(Type.String({ enum: ['reward', 'order', 'transfer', 'other'] })),
       program: Type.Optional(Type.Union([Type.Integer({ minimum: 0 }), Type.Null()])) }),
   }, (req, reply, wallet) => invoke(req, reply, 'appeal', { ...req.body, address: wallet }));

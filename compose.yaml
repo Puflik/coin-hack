@@ -6,6 +6,7 @@ services:
       - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
     environment:
       FASTIFY_URL: http://pshik:4184
+      TELEGRAM_LOGIN_URL: http://telegram:4185
       LEGACY_ORIGIN: http://127.0.0.1:${PSHIK_HOST_PORT:-4184}
       FRONTEND_ORIGIN: http://127.0.0.1:${FRONTEND_PORT:-3000}
     depends_on:
@@ -48,6 +49,8 @@ services:
       PSH_ADMIN_PASSWORD: ${PSH_ADMIN_PASSWORD:-}
       # push-мост: Пшик отправляет факты спора арбитру
       PSH_ARBITER_URL: http://arbiter:8080
+      PSH_AUTO_ISSUER: ${PSH_AUTO_ISSUER:-1}
+      PSH_TELEGRAM_LINK_TOKEN: ${PSH_TELEGRAM_LINK_TOKEN:-}
       PSH_PUBLIC_ORIGIN: http://127.0.0.1:${PSHIK_HOST_PORT:-4184}
     volumes:
       - pshik_data:/var/lib/pshik
@@ -102,6 +105,11 @@ services:
       HACK_COIN_API_TIMEOUT: "40"
       HACK_COIN_DEMO_CASES: "0"
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      PSH_TELEGRAM_LINK_TOKEN: ${PSH_TELEGRAM_LINK_TOKEN:-}
+      PSH_TELEGRAM_ORIGIN: http://127.0.0.1:${FRONTEND_PORT:-3000}
+      PSH_API_ORIGIN: http://127.0.0.1:${PSHIK_HOST_PORT:-4184}
+      PSH_LOGIN_HOST: 0.0.0.0
+      PSH_LOCAL_PAIRING: "1"
     depends_on:
       pshik:
         condition: service_healthy

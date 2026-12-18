@@ -1,5 +1,6 @@
 "use client";
 
+import { ArbiterButton } from "./arbiter";
 import { useSession } from "@/hooks/use-legacy-base";
 import { usePathname } from "next/navigation";
 import { useLayoutEffect } from "react";
@@ -60,6 +61,7 @@ export function Shell({ origin, children }: { origin: string; children: React.Re
         <a href={"/about"}>Как устроена сеть</a> · <a href={origin + "/admin/"}>Вход для администратора</a>
       </div></footer>
     </div>
+    {["/", "/wallet", "/profile"].includes(pathname) && <ArbiterButton key={pathname} />}
     <nav className="tabbar" aria-label="Основные разделы">
       {links.map(({ path, label, Icon }) => <Link prefetch={false} key={path} className={active === path ? "tab-item tab-item--active" : "tab-item"} href={destination(path)}>
         <Icon className="icon" /><span>{label}</span></Link>)}

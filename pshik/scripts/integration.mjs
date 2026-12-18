@@ -1,5 +1,6 @@
 // Бизнес-логика Пшика: обращения, арбитраж, привязка Telegram, права оператора.
 // Чистый модуль без HTTP — HTTP-маршрутизацию ведёт api.mjs.
+import { isReceiptClaim } from './agents/intent.mjs';
 import { reconcileParticipation } from './agents/participation-journal.mjs';
 import { linkVenue, reconcileVenues } from './agents/venue-workflow.mjs';
 import { rememberGrant, pendingPayment, consumeGrant, changePermission } from './agents/authorization.mjs';
@@ -29,6 +30,7 @@ export const summary = (c) => ({
 });
 
 export function integration({ repo, net, seed, ledger, provider, data:management, env = process.env }) {
+  const automatic = env.PSH_AUTO_ISSUER === '1' && !!env.PSH_ARBITER_URL && env.PSH_REVIEW_MODE !== 'roles';
   const ports = {repo,net,ledger,provider,data:management};
   const cases = repo.listCases;
   const admin = repo.isAdmin;
@@ -73,6 +75,25 @@ export function integration({ repo, net, seed, ledger, provider, data:management
         if (report) {
           await data.setSetting('claim-signature:' + c.id, report.signature);
           await rememberGrant(data,c,report);
+          // Only new, unambiguous claims against an already confirmed revision can
+          // enter automatic review. Never promote old disputes on deployment.
+          if (automatic && data.attendanceCases && text.length <= 340 && !ref && !venue && isReceiptClaim(text) && report.status === 'pending') {
+            const proposal = (await data.attendanceCases(program)).find(item =>
+              item.source === 'event_attendance' && item.status === 'awaiting_approval' &&
+              item.review?.outcome === 'recommend_payment' && item.address === c.address &&
+              item.evidence?.key === report.key && item.evidence.signature === report.signature &&
+              item.evidence.expected === report.expected && !item.evidence.paid);
+            if (proposal && !await data.getSetting('issuer-authorization:' + proposal.evidence.revision)) {
+              c.evidence = { ...proposal.evidence, revision: randomUUID() };
+              c.confirmedBy = proposal.confirmedBy;
+              c.confirmedAt = proposal.confirmedAt;
+              await data.saveRevision(c);
+              await data.saveCase(c);
+              await data.setSetting('auto-issuer:' + c.evidence.revision,
+                { id: proposal.id, revision: proposal.evidence.revision });
+              await data.enqueueReview(c.evidence.revision);
+            }
+          }
         }
       }
       if (venue) await linkVenue(data,c,venue);
@@ -140,13 +161,15 @@ export function integration({ repo, net, seed, ledger, provider, data:management
     return { report_id: c.id, revision, minutes, hourly_rate, paid, expected };
   }
 
-  function recordRecommendation(id, result) {
+  function recordRecommendation(id, result, reviewedByIssuer = false) {
     return repo.transaction(async (data) => {
       await data.lockCase(id);
       const c = await get(id, data);
       const e = c.evidence;
       if (!e) fail(409, 'attendance_required');
       requireState(result.revision === e.revision, 'Версия табеля изменилась');
+      if (result.outcome === 'recommend_payment' && !reviewedByIssuer &&
+          await data.getSetting?.('auto-issuer:' + e.revision)) fail(409, 'issuer_review_required');
       const allowed = e.paid ? 'already_paid' : e.hourly_rate ? 'recommend_payment' : 'needs_review';
       if (![allowed, 'needs_review'].includes(result.outcome) ||
           !['stub', 'gigachat', 'local', 'external'].includes(result.source) ||
@@ -167,12 +190,13 @@ export function integration({ repo, net, seed, ledger, provider, data:management
       c.reviewedAt = now();
       c.status = { recommend_payment: 'awaiting_approval', already_paid: 'already_paid', needs_review: 'needs_review' }[result.outcome];
       await data.saveRecommendation(c);
+
       await data.finishReview(e.revision);
       return summary(await data.saveCase(c));
     });
   }
 
-  async function askArbiter(path, body) {
+  async function askArbiter(path, body, timeout = 32000) {
     // A standalone conversation service must never enable the review queue.
     const chat = path === '/internal/pshik/chat' && !!env.PSH_CHAT_URL;
     const url = chat ? env.PSH_CHAT_URL : env.PSH_ARBITER_URL;
@@ -182,7 +206,7 @@ export function integration({ repo, net, seed, ledger, provider, data:management
           env.PSH_AUDITOR_TOKEN,env.PSH_TELEGRAM_LINK_TOKEN].includes(token))) fail(503, 'arbiter_unavailable');
     const response = await fetch(new URL(path, url), {
       method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(32000),
+      body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(timeout),
     }).catch(() => fail(503, 'arbiter_unavailable'));
     if (response.status === 429) {
       const delay = response.headers.get('Retry-After');
@@ -199,14 +223,67 @@ export function integration({ repo, net, seed, ledger, provider, data:management
     const job = await repo.claimReview();
     if (!job) return;
     try {
+      const auto = await repo.getSetting?.('auto-issuer:' + job.revision_id);
+      const claim = auto && await get(job.case_id);
+      const report = claim?.evidence && await repo.getReport(claim.evidence.key);
       const result = await askArbiter('/internal/pshik/review', {
+        ...(report && { seconds:report.seconds }),
         confirmed_minutes: job.confirmed_minutes, hourly_rate: job.hourly_rate_psh == null ? null : Number(job.hourly_rate_psh),
         paid: job.already_paid, expected: Number(job.expected_psh),
       });
-      await recordRecommendation(job.case_id, { ...result, revision: job.revision_id });
+      if (auto && result.outcome === 'recommend_payment') {
+        requireState(report?.status === 'pending' && report.signature === claim.evidence.signature,
+          'Табель изменился');
+        // Managed events can name and order their roles freely. Never infer the
+        // student's role from its array index. Only send the billing facts.
+        const title = (await net.getProgram(report.program))?.roleNames?.[report.role];
+        const role = seed.roles.find(item => item && item.name === title)?.key || 'custom';
+        const assessment = await askArbiter('/internal/pshik/issuer',
+          { role, sessions:report.perSession, note:
+            'Организатор подтвердил участие по табелю. Арбитр проверил отсутствие выплаты. ' +
+            'Время и роль не оспариваются. Обращение участника — ' + claim.text }, 20000);
+        if (assessment.check !== 'clear' || !['unspecified',role].includes(assessment.role)) {
+          result.outcome = 'needs_review';
+          result.explanation = 'Эмитент запросил ручную сверку роли и времени участия.';
+          delete result.model_explanation;
+        } else {
+          result.explanation = 'Арбитр подтвердил пропуск начисления и передал табель эмитенту.';
+        }
+      }
+      await recordRecommendation(job.case_id, { ...result, revision: job.revision_id }, !!auto);
     } catch (error) {
-      if (error.status === 409) await repo.finishReview(job.revision_id);
+      if ((error.status === 409 || job.attempts >= 3) && await repo.getSetting?.('auto-issuer:' + job.revision_id)) {
+        await escalate(job.case_id, job.revision_id, 'Арбитр не смог проверить данные. Нужна проверка администратора.');
+      } else if (error.status === 409) await repo.finishReview(job.revision_id);
       else await repo.retryReview(job, error.code || 'arbiter_unavailable');
+    }
+  }
+
+  async function escalate(id, revision, message) {
+    await repo.transaction(async db => {
+      await db.lockCase(id);
+      const current = await get(id, db);
+      if (current.evidence?.revision !== revision || !['in_review','awaiting_approval'].includes(current.status)) return;
+      await db.finishReview(revision);
+      await db.saveCase({ ...current, status:'needs_review', answer:message });
+    });
+  }
+
+  async function dispatchReward(c) {
+    if (!automatic || c.status !== 'awaiting_approval' || !c.evidence) return;
+    const link = await repo.getSetting('auto-issuer:' + c.evidence.revision);
+    if (!link) return;
+    const proposal = await get(link.id);
+    try {
+      requireState(proposal.status === 'awaiting_approval' && proposal.evidence?.revision === link.revision &&
+        proposal.confirmedBy === c.confirmedBy && proposal.evidence.signature === c.evidence.signature &&
+        proposal.address === c.address && proposal.program === c.program &&
+        !await repo.getSetting('issuer-authorization:' + link.revision) &&
+        await admin(c.confirmedBy), 'Подтверждение табеля изменилось');
+      await approve(c, c.confirmedBy);
+    } catch (error) {
+      await escalate(c.id, c.evidence.revision, 'Эмитент не смог подтвердить начисление. Нужна проверка администратора.');
+      throw error;
     }
   }
 
@@ -216,12 +293,17 @@ export function integration({ repo, net, seed, ledger, provider, data:management
     const snap = await net.snapshot(c.address);
     const e = c.evidence;
     const r = await repo.getReport(e.key);
+    const instruction = await repo.getSetting?.('manual-issuer:' + e.revision);
+    // A structured administrator decision replaces only intent classification.
+    // Identity, signature, eligibility, scope and ledger checks remain mandatory.
+    const basis = instruction && instruction.id === c.id && instruction.actor === actor
+      ? { ...c, source:'event_attendance', text:instruction.reason, ref:'' } : c;
     const prior = snap.rewards.find((x) => x.program === e.program);
     if (prior) {
       if (ledger) {
         const recovered = r?.status === 'pending' ? {...r,status:'paid',amount:prior.amount,evidence:prior.evidence,
           tx:prior.tx,block:prior.block} : r;
-        requireState(prior.tx === recovered?.tx && await verifyDecision(ports,c,recovered,true),
+        requireState(prior.tx === recovered?.tx && await verifyDecision(ports,basis,recovered,true),
           'Не удалось сверить квитанцию с основанием начисления');
       }
       c.status = c.status === 'paying' ? 'approved' : 'already_paid';
@@ -253,8 +335,8 @@ export function integration({ repo, net, seed, ledger, provider, data:management
       fail(409, 'stale_evidence', 'Табель изменился. Подтвердите участие ещё раз.');
     }
     await requireScope(actor,r.program);
-    requireState(await verifyDecision(ports,c,r,false), 'Обращение требует проверки');
-    await issuerCheck(ports,c,r);
+    requireState(await verifyDecision(ports,basis,r,false), 'Обращение требует проверки');
+    await issuerCheck(ports,basis,r);
     await repo.transaction(async (data) => {
       await data.lockCase(c.id);
       const latest = await get(c.id, data);
@@ -284,6 +366,13 @@ export function integration({ repo, net, seed, ledger, provider, data:management
     c.tx = result.tx;
     return repo.transaction(async (data) => {
       await data.saveReport(result);
+      if (c.status === 'approved' && data.attendanceCases && ['site','telegram'].includes(c.source)) {
+        for (const ticket of await data.attendanceCases(e.program)) {
+          if (ticket.status !== 'awaiting_approval' || ticket.evidence?.key !== e.key ||
+              ticket.evidence.signature !== e.signature) continue;
+          await data.saveCase({ ...ticket, status:'already_paid', amount:c.amount, tx:c.tx });
+        }
+      }
       if (c.status !== 'approved') await data.payoutError(e.revision, result.reason || result.status, true);
       return data.saveCase(c);
     });
@@ -296,7 +385,9 @@ export function integration({ repo, net, seed, ledger, provider, data:management
       const managedTitles = new Map(await Promise.all([...new Set(reports.map((report) => report.program))]
         .filter((program) => !seed.programs[program])
         .map(async (program) => [program, (await net.getProgram?.(program))?.title])));
-      return list.map((c) => ({
+      return Promise.all(list.map(async (c) => ({
+        automatic: !!(automatic && c.status === 'awaiting_approval' && c.evidence &&
+          await repo.getSetting('auto-issuer:' + c.evidence.revision)),
         ...c,
         options: reports
           .filter((r) => c.topic === 'reward' && (c.program == null || c.program === r.program) && r.address.toLowerCase() === c.address.toLowerCase() && ['paid', 'pending'].includes(r.status))
@@ -304,9 +395,9 @@ export function integration({ repo, net, seed, ledger, provider, data:management
             key: r.key,
             title: seed.programs[r.program]?.title || seed.programs[r.program]?.key || managedTitles.get(r.program) || `Программа №${r.program}`,
             minutes: Math.floor(r.seconds / 60),
-            amount: r.expected,
+            amount: r.expected, status: r.status, version: hash(r.signature),
           })),
-      }));
+      })));
     }
     if (action === 'confirmEventReport') {
       const r = await repo.getReport(String(p.key));
@@ -340,6 +431,42 @@ export function integration({ repo, net, seed, ledger, provider, data:management
           typeof p.enabled!=='boolean' || !p.revision) fail(422,'invalid_authorization');
       return changePermission(repo,c,actor,p);
     }
+    if (action === 'issue') {
+      const reason = p.reason?.trim();
+      requireState(['telegram','site'].includes(c.source) && c.topic === 'reward' &&
+        ['in_review','needs_review','waiting_organizer','open','awaiting_approval'].includes(c.status),
+        'Это обращение нельзя передать эмитенту');
+      if (!reason || reason.length > 400) fail(422,'resolution_required','Опишите основание начисления');
+      const report = await repo.getReport(String(p.key));
+      requireState(report && report.key === p.key && report.address === c.address &&
+        (c.program == null || c.program === report.program) && report.status === 'pending' &&
+        hash(report.signature) === p.version, 'Табель изменился или недоступен. Обновите список.');
+      await requireScope(actor, report.program);
+      const event = await management?.getEventByProgram?.(report.program);
+      requireState(event && !event.chain_pending && event.status !== 'archived', 'Мероприятие недоступно');
+      const snapshot = await net.snapshot(c.address);
+      const evidence = { key:report.key, program:report.program, revision:randomUUID(), ...facts(report,snapshot) };
+      const decision = await issuerCheck(ports,{ ...c, source:'event_attendance', text:reason, ref:'', evidence },report);
+      const approved = await repo.transaction(async db => {
+        await db.lockCase(c.id);
+        const current = await get(c.id,db);
+        const fresh = await db.getReport(report.key);
+        requireState(current.status === c.status && current.evidence?.revision === c.evidence?.revision &&
+          fresh?.signature === report.signature && fresh.status === 'pending', 'Обновите обращение');
+        if (c.evidence) await db.finishReview(c.evidence.revision);
+        const entry = { ...c, evidence, confirmedBy:actor, confirmedAt:now(), checkedBy:actor,
+          review:decision, reviewedAt:now(), status:'awaiting_approval', answer:reason };
+        await db.saveRevision(entry);
+        await db.saveRecommendation(entry);
+        await db.setSetting('manual-issuer:' + evidence.revision, { id:c.id, actor, reason });
+        return db.saveCase(entry);
+      });
+      try { return await approve(approved, actor); }
+      catch (error) {
+        await escalate(c.id,evidence.revision,'Эмитент не смог выполнить операцию. Нужна повторная проверка.');
+        throw error;
+      }
+    }
     if (action === 'resolve') {
       const reason = typeof p.reason === 'string' ? p.reason.trim() : '';
       if (!reason || reason.length > 400) fail(422,'resolution_required','Укажите причину решения');
@@ -355,7 +482,12 @@ export function integration({ repo, net, seed, ledger, provider, data:management
         return db.saveCase({...latest,status:'resolved',checkedBy:actor,answer:reason,evidence:undefined,review:undefined});
       });
     }
-    if (action === 'approve') return approve(c, actor);
+    if (action === 'approve') {
+      if (['site','telegram'].includes(c.source) && c.evidence &&
+          await repo.getSetting?.('auto-issuer:' + c.evidence.revision))
+        fail(409, 'issuer_pending', 'Обращение уже передано эмитенту');
+      return approve(c, actor);
+    }
     if (action === 'manual') {
       return repo.transaction(async (data) => {
         await data.lockCase(c.id);
@@ -419,13 +551,18 @@ export function integration({ repo, net, seed, ledger, provider, data:management
             continue;
           }
           if (await reconcileParticipation(ports,c)) { closed++; continue; }
+          if (await reconcileDispute(ports,c)) { closed++; continue; }
+          if (c.status === 'awaiting_approval') {
+            await dispatchReward(c);
+            continue;
+          }
           const authorization=await pendingPayment(repo,c);
           if (authorization) {
             const {grant,proposal}=authorization;
             if (!await admin(grant.actor)) continue;
             await approve(proposal,grant.actor,authorization);
           }
-          if (await reconcileDispute(ports,c)) closed++;
+          if (authorization && await reconcileDispute(ports,c)) closed++;
         }
         catch (error) { onError(error,c.id); }
       }

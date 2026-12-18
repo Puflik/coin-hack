@@ -1,6 +1,7 @@
 """Optional Telegram Login adapter. Only mount /telegram/ under the wallet origin."""
 import hashlib
 import logging
+import os
 import re
 import secrets
 import time
@@ -73,6 +74,8 @@ async def protect(request, handler):
 
 def create_login_app(origin: str, provider, link, welcome, username: str, pairings=None):
     app = web.Application(middlewares=[protect], client_max_size=2048)
+    secure = origin.startswith("https://")
+    flow = FLOW if secure else "pshik_local_pair"
     pending: dict[str, Attempt] = {}
     bot_link = f'<a href="https://t.me/{escape(username)}">Открыть бота</a>'
 
@@ -83,7 +86,7 @@ def create_login_app(origin: str, provider, link, welcome, username: str, pairin
     def consume(key, request):
         attempt = pending.get(key)
         if not attempt or attempt.expires <= time.monotonic() or not secrets.compare_digest(
-            attempt.browser, digest(request.cookies.get(FLOW, ""))
+            attempt.browser, digest(request.cookies.get(flow, ""))
         ):
             return None
         return pending.pop(key)
@@ -106,7 +109,7 @@ def create_login_app(origin: str, provider, link, welcome, username: str, pairin
             '<form method="post" action="/telegram/check">'
             f'<input type="hidden" name="key" value="{key}"><button>Проверить аккаунт</button></form>'
         ))
-        response.set_cookie(FLOW, browser, secure=True, httponly=True, samesite="Lax", path="/telegram/", max_age=TTL)
+        response.set_cookie(flow, browser, secure=secure, httponly=True, samesite="Lax", path="/telegram/", max_age=TTL)
         return response
 
     async def check(request):
@@ -114,7 +117,7 @@ def create_login_app(origin: str, provider, link, welcome, username: str, pairin
             return restart()
         key = (await request.post()).get("key", "")
         item = pairings.get(key)
-        if not item or item.session != digest(wallet(request)) or item.browser != digest(request.cookies.get(FLOW, "")):
+        if not item or item.session != digest(wallet(request)) or item.browser != digest(request.cookies.get(flow, "")):
             return restart()
         if not item.accepted:
             return page("Ждём подтверждения в боте", '<form method="post" action="/telegram/check">'
@@ -123,6 +126,9 @@ def create_login_app(origin: str, provider, link, welcome, username: str, pairin
         return review(Attempt(item.expires, item.session, item.browser, "", False), Identity(item.candidate, item.name, False))
 
     async def landing(request):
+        if provider is None:
+            return page("Подключить Telegram",
+                        "<p>Войдите в кошелёк, подтвердите запрос в боте и вернитесь в эту вкладку.</p>" + alternative)
         return page("Подключить Telegram", (
             '<p>Откройте эту страницу в браузере, где вы вошли в свой кошелёк. '
             'Подтвердите аккаунт у Telegram. Код в чат отправлять не нужно.</p>'
@@ -144,7 +150,7 @@ def create_login_app(origin: str, provider, link, welcome, username: str, pairin
         url, verifier = provider.begin(state, notify)
         pending[state] = Attempt(now + TTL, digest(wallet(request)), digest(browser), verifier, notify)
         response = web.Response(status=303, headers={"Location": str(url)})
-        response.set_cookie(FLOW, browser, secure=True, httponly=True, samesite="Lax",
+        response.set_cookie(flow, browser, secure=secure, httponly=True, samesite="Lax",
                             path="/telegram/", max_age=TTL)
         return response
 
@@ -207,15 +213,16 @@ def create_login_app(origin: str, provider, link, welcome, username: str, pairin
                 logger.warning("Приветствие не доставлено. Привязка сохранена.")
         detail = "Бот отправил вам сообщение." if delivered else "Откройте бота и нажмите «Старт»."
         response = page("Telegram подключён", f"<p>{detail}</p>{bot_link}")
-        response.del_cookie(FLOW, path="/telegram/", secure=True, httponly=True, samesite="Lax")
+        response.del_cookie(flow, path="/telegram/", secure=secure, httponly=True, samesite="Lax")
         return response
 
     if pairings is not None:
         app.router.add_post("/telegram/pair", pair)
         app.router.add_post("/telegram/check", check)
     app.router.add_get("/telegram/login", landing)
-    app.router.add_post("/telegram/start", start)
-    app.router.add_get("/telegram/callback", callback, allow_head=False)
+    if provider is not None:
+        app.router.add_post("/telegram/start", start)
+        app.router.add_get("/telegram/callback", callback, allow_head=False)
     app.router.add_post("/telegram/confirm", confirm)
     return app
 
@@ -239,10 +246,11 @@ async def login_server(bot, backend, settings, watcher):
     me = await bot.get_me()
     async with ClientSession(timeout=ClientTimeout(total=10), cookie_jar=DummyCookieJar(),
                              connector=login_connector()) as http:
-        provider = TelegramLogin(http, str(me.id), settings.login_secret, origin + "/telegram/callback")
+        provider = (TelegramLogin(http, str(me.id), settings.login_secret, origin + "/telegram/callback")
+                    if settings.login_secret else None)
 
         async def link(session_id, user_id):
-            await link_fastify(http, settings.server_url, origin, session_id, user_id, settings.link_token)
+            await link_fastify(http, settings.server_url, os.getenv("PSH_API_ORIGIN", origin), session_id, user_id, settings.link_token)
 
         async def welcome(user_id):
             delivered = await greet_linked(bot, backend, user_id)
@@ -257,7 +265,7 @@ async def login_server(bot, backend, settings, watcher):
         runner = web.AppRunner(create_login_app(origin, provider, link, welcome, me.username, backend.pairings), access_log=None)
         await runner.setup()
         try:
-            await web.TCPSite(runner, "127.0.0.1", settings.login_port).start()
+            await web.TCPSite(runner, os.getenv("PSH_LOGIN_HOST", "127.0.0.1"), settings.login_port).start()
             logger.info("Вход Telegram доступен на локальном порту %d.", settings.login_port)
             yield
         finally:

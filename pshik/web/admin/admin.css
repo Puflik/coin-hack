@@ -42,3 +42,7 @@ dialog [data-result] { overflow-wrap: anywhere; }
 dialog [data-result] article { margin-bottom: 1rem; }
 .role input[readonly] { background: #f2f5ef; }
 @media (max-width: 34rem) { .role { grid-template-columns: 1fr 1fr; } }
+
+.case-active { border-left: .3rem solid #cb8529; }
+.case-active form { display: grid; gap: .75rem; border-top: 1px solid var(--border); padding-top: .75rem; }
+.case-active select { max-width: 100%; }

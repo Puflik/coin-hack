@@ -38,6 +38,7 @@ function caseRow(row) {
   if (!row) return undefined;
   const c = {
     id: row.id, address: addressOut(row.wallet_address), program: row.program_id ?? undefined, topic: row.topic,
+    arbiterComment: row.arbiter_comment ?? undefined,
     ref: row.reference, source: row.source, text: row.body, status: row.status, createdAt: time(row.created_at),
     amount: num(row.result_amount), tx: row.result_tx_hash ?? undefined, answer: row.legacy_answer ?? undefined,
     checkedBy: row.manual_review_admin_id ?? addressOut(row.manual_review_by),
@@ -63,7 +64,12 @@ function caseRow(row) {
 const selectReports = sql`SELECT r.*, w.address, p.evidence_hash, p.tx_hash, p.block_number, p.amount_psh, p.confirmed_at
   FROM attendance_reports r JOIN wallets w ON w.member_id = r.member_id
   LEFT JOIN payouts p ON p.program_id = r.program_id AND p.member_id = r.member_id AND p.status = 'confirmed'`;
-const selectCases = sql`SELECT c.*, r.program_id AS revision_program, r.member_id AS revision_member,
+const selectCases = sql`SELECT c.*,
+    (SELECT COALESCE(rec.model_explanation,rec.explanation) FROM case_recommendations rec
+      JOIN case_revisions rev ON rev.id = rec.revision_id
+      WHERE rev.case_id = c.id AND rec.source <> 'external'
+      ORDER BY rec.created_at DESC LIMIT 1) AS arbiter_comment,
+    r.program_id AS revision_program, r.member_id AS revision_member,
     r.report_signature, r.confirmed_minutes, r.hourly_rate_psh, r.expected_psh, r.already_paid,
     r.confirmed_by, r.confirmed_admin_id, r.confirmed_at, d.outcome, d.source AS review_source, d.explanation, d.model_explanation,
     d.created_at AS reviewed_at, p.approved_by, p.approved_admin_id, p.approved_at
