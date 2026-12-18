@@ -223,6 +223,14 @@ export function managedEvents({ data, repo, net, core, attendance, seedCount }) 
     const event = current(await eventForStudent(id));
     if (event.chain_program_id == null || event.chain_pending) fail(409, 'event_reports_unavailable');
     try {
+      const profile = await repo.getProfile(owner);
+      if (profile) {
+        const reports = await repo.listReports(profile.memberId);
+        if (reports.some(r => r.status === 'paid' && r.program !== event.chain_program_id &&
+            r.intervals.some(([x,y]) => body.intervals.some(([a,b]) => x < b && a < y)))) {
+          fail(409,'attendance_overlap','Это время уже оплачено по другой программе. Укажите непересекающийся интервал.');
+        }
+      }
       return await net.report({ ...body, address: owner, program: event.chain_program_id });
     } catch (error) {
       if (error.status || 'query' in error) throw error;

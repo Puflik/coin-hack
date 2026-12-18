@@ -568,15 +568,20 @@ function caseCard(item) {
     ${manual ? `<form data-case="${escape(item.id)}">
       ${options.length ? `<label>Операция эмитента<select name="report">
         <option value="">Выберите табель для начисления</option>
-        ${options.map(r=>`<option value="${escape(r.key)}" data-version="${escape(r.version)}">${escape(r.title)} · ${r.minutes} мин · ${r.amount} PSH</option>`).join('')}
+        ${options.map(r=>`<option ${options.length === 1 ? 'selected' : ''} value="${escape(r.key)}" data-version="${escape(r.version)}">${escape(r.title)} · ${r.minutes} мин · ${r.amount} PSH</option>`).join('')}
       </select></label>` : '<small>Нет доступного табеля для начисления.</small>'}
       <label>Решение администратора<textarea name="reason" placeholder="Опишите операцию и её основание или причину закрытия" rows="2" required maxlength="400"></textarea></label>
       <div class="actions">${options.length ? '<button value="issue">Передать эмитенту</button>' : ''}
         <button value="resolve">Закрыть без выплаты</button></div>
+      <p data-result role="status"></p>
     </form>` : ''}</article>`;
 }
 
 function bindCaseActions(content) {
+  content.oninput = event => {
+    const form = event.target.form;
+    if (form) form.querySelector('[data-result]').replaceChildren();
+  };
   content.onsubmit = (event) => {
     event.preventDefault();
     const form = event.target;
@@ -584,20 +589,36 @@ function bindCaseActions(content) {
     if (!button || form.dataset.busy) return;
     const action = button.value;
     const reason = form.elements.reason.value.trim();
-    if (!reason) return message('Напишите решение.', true);
+    const output = form.querySelector('[data-result]');
+    if (!reason) return output.textContent = 'Напишите решение.';
     const body = {action,reason};
     if (action === 'issue') {
       const option = form.elements.report.selectedOptions[0];
-      if (!option.value) return message('Выберите табель.',true);
-      if (!confirm('Подтвердить начисление по табелю «' + option.textContent + '»?')) return;
+      if (!option.value) return output.textContent = 'Выберите табель.';
       Object.assign(body,{key:option.value,version:option.dataset.version});
     }
     form.dataset.busy = '1';
     perform(button, async () => {
       try {
-        const result = await api('/cases/' + encodeURIComponent(form.dataset.case) + '/actions', 'POST', body);
+        const url = '/cases/' + encodeURIComponent(form.dataset.case) + '/actions';
+        const confirmed = button.dataset.confirmed === 'yes';
+        output.textContent = 'Проверяем…';
+        if (action === 'issue' && !confirmed) {
+          const preview = await api(url,'POST',{...body,action:'checkIssue'});
+          const submit = document.createElement('button');
+          submit.type = 'submit';
+          submit.value = 'issue';
+          submit.dataset.confirmed = 'yes';
+          submit.textContent = 'Подтвердить начисление ' + preview.amount + ' PSH';
+          output.replaceChildren(submit);
+          return;
+        }
+        const result = await api(url, 'POST', body);
         await openSection('cases');
         message(status(result.status));
+      } catch (error) {
+        output.textContent = error.message;
+        throw error;
       } finally { delete form.dataset.busy; }
     });
   };

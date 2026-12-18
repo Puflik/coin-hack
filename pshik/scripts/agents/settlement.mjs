@@ -14,10 +14,18 @@ export function eligibleReward(r, evidence, facts) {
 export async function issuerCheck({repo,net,ledger,data}, c, r) {
   const prior = (await repo.listReports(r.member))
     .filter(x => x.status === 'paid' && x.key !== r.key).flatMap(x => x.intervals);
+  const conflict = prior.find(([x,y]) => r.intervals.some(([a,b]) => x < b && a < y));
+  if (conflict) {
+    const time = seconds => new Date(seconds * 1000).toLocaleTimeString('ru-RU',
+      {timeZone:'Asia/Yekaterinburg',hour:'2-digit',minute:'2-digit'});
+    throw Object.assign(Error('Время пересекается с уже оплаченным интервалом ' +
+      conflict.map(time).join('–') + ' (Екатеринбург). Студенту нужно исправить и заново подписать табель.'),
+      {code:'attendance_overlap',status:409});
+  }
   const input = {...c, program:r.program};
   const facts = await inspect(input, r, net, ledger, data, prior);
   if (!eligibleReward(r, c.evidence, facts)) {
-    throw Object.assign(Error('Эмитент не подтвердил основание выплаты'), {code:'issuer_check_required',status:409});
+    throw Object.assign(Error('Эмитент не подтвердил основание выплаты. ' + (facts.flags.join(', ') || 'Проверьте длительность и ставку')), {code:'issuer_check_required',status:409});
   }
   return {outcome:'recommend_payment', source:'external', explanation:'Эмитент сверил подпись, участие, ставку и резерв.'};
 }

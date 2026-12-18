@@ -64,3 +64,13 @@ test('confirmation cannot turn a disputed amount or an instruction into an issue
     assert.equal(await pendingPayment(repo,c,pair.id),undefined);
   }
 });
+
+test('missing money wording and overlap with a paid shift', async () => {
+  const {isReceiptClaim} = await import('../scripts/agents/intent.mjs');
+  const {issuerCheck} = await import('../scripts/agents/settlement.mjs');
+  assert.ok(isReceiptClaim('мне не пришли деньги'));
+  assert.ok(isReceiptClaim('был на мероприятии не начислили деньги'));
+  assert.equal(isReceiptClaim('мне не пришли деньги за заказ'),false);
+  const repo = {listReports:async()=>[{key:'other',status:'paid',intervals:[[1,61]]}]};
+  await assert.rejects(issuerCheck({repo},{},{key:'new',intervals:[[45,105]]}),{code:'attendance_overlap'});
+});

@@ -282,7 +282,7 @@ export function integration({ repo, net, seed, ledger, provider, data:management
         await admin(c.confirmedBy), 'Подтверждение табеля изменилось');
       await approve(c, c.confirmedBy);
     } catch (error) {
-      await escalate(c.id, c.evidence.revision, 'Эмитент не смог подтвердить начисление. Нужна проверка администратора.');
+      await escalate(c.id, c.evidence.revision, error.code === 'attendance_overlap' ? error.message : 'Эмитент не смог подтвердить начисление. Нужна проверка администратора.');
       throw error;
     }
   }
@@ -411,7 +411,13 @@ export function integration({ repo, net, seed, ledger, provider, data:management
       // An unavailable issuer leaves a pending job for the next worker pass.
       let proposal;
       try { proposal = await issuerCheck(ports,queued,r); }
-      catch { return queued; }
+      catch (error) {
+        if (error.code === 'attendance_overlap') {
+          await escalate(queued.id,queued.evidence.revision,error.message);
+          throw error;
+        }
+        return queued;
+      }
       await recordRecommendation(c.id,{...proposal,revision:queued.evidence.revision});
       return get(c.id);
     }
@@ -431,7 +437,7 @@ export function integration({ repo, net, seed, ledger, provider, data:management
           typeof p.enabled!=='boolean' || !p.revision) fail(422,'invalid_authorization');
       return changePermission(repo,c,actor,p);
     }
-    if (action === 'issue') {
+    if (action === 'issue' || action === 'checkIssue') {
       const reason = p.reason?.trim();
       requireState(['telegram','site'].includes(c.source) && c.topic === 'reward' &&
         ['in_review','needs_review','waiting_organizer','open','awaiting_approval'].includes(c.status),
@@ -447,6 +453,7 @@ export function integration({ repo, net, seed, ledger, provider, data:management
       const snapshot = await net.snapshot(c.address);
       const evidence = { key:report.key, program:report.program, revision:randomUUID(), ...facts(report,snapshot) };
       const decision = await issuerCheck(ports,{ ...c, source:'event_attendance', text:reason, ref:'', evidence },report);
+      if (action === 'checkIssue') return {amount:report.expected};
       const approved = await repo.transaction(async db => {
         await db.lockCase(c.id);
         const current = await get(c.id,db);
