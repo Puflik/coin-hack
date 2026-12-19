@@ -156,6 +156,8 @@ class LoginFlow(unittest.IsolatedAsyncioTestCase):
                    PSH_TELEGRAM_LINK_TOKEN="z"*32, PSH_TELEGRAM_ORIGIN=origin)
         with patch.dict(os.environ, env, clear=True):
             self.assertEqual(Settings.from_env().login_origin, origin)
+            os.environ["PSH_TELEGRAM_ORIGIN"] = "https://example.org"
+            self.assertEqual(Settings.from_env().login_origin, "https://example.org")
             os.environ["PSH_TELEGRAM_ORIGIN"] = "http://example.org"
             with self.assertRaises(StartupError):
                 Settings.from_env()

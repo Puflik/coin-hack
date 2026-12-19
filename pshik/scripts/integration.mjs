@@ -21,6 +21,7 @@ export const summary = (c) => ({
   status: c.status === 'open' || !c.status || c.status === 'paying' ? 'in_review' : c.status,
   amount: c.amount,
   resolution: c.answer?.slice(0,400),
+  answer_by_admin: c.answerByAdmin === true,
   review: c.review,
   demo_review: c.review?.source === 'external' ? undefined : c.review,
   topic: c.topic,

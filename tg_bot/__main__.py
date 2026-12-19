@@ -119,7 +119,8 @@ class Settings:
                 public = URL(login_origin)
                 login_port = int(os.getenv("TELEGRAM_LOGIN_PORT", "4185"))
                 local_pair = (os.getenv("PSH_LOCAL_PAIRING") == "1" and not login_secret
-                              and public.scheme == "http" and public.host in {"127.0.0.1", "localhost"})
+                              and (public.scheme == "https" or
+                                   (public.scheme == "http" and public.host in {"127.0.0.1", "localhost"})))
                 if (mode != "pshik" or login_secret == telegram_token or
                         (not local_pair and (not login_secret or public.scheme != "https")) or
                         str(public.origin()) != login_origin or

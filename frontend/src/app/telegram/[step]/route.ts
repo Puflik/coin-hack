@@ -11,7 +11,7 @@ async function pairing(req: NextRequest) {
       req.headers.get("content-type") !== "application/x-www-form-urlencoded"))
     return new Response(null, { status: 403 });
   if (!req.cookies.has("pshik_session")) return Response.redirect(frontendOrigin + "/login", 303);
-  const cookie = ["pshik_session", "pshik_local_pair"].map(name => req.cookies.get(name))
+  const cookie = ["pshik_session", "pshik_local_pair", "__Secure-pshik_tg"].map(name => req.cookies.get(name))
     .filter(Boolean).map(item => item!.name + "=" + item!.value).join("; ");
   try {
     const response = await fetch((process.env.TELEGRAM_LOGIN_URL || "http://127.0.0.1:4185") + path, {
@@ -25,7 +25,7 @@ async function pairing(req: NextRequest) {
       if (value) headers.set(key, value);
     }
     for (const value of response.headers.getSetCookie())
-      if (value.startsWith("pshik_local_pair=")) headers.append("set-cookie", value);
+      if (value.startsWith("pshik_local_pair=") || value.startsWith("__Secure-pshik_tg=")) headers.append("set-cookie", value);
     return new Response(response.body, { status: response.status, headers });
   } catch {
     return new Response('<meta charset="utf-8"><p>Бот пока недоступен. Повторите позже.</p><a href="/profile">В профиль</a>',

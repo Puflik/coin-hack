@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock
 
 from aiogram import Bot
 from aiogram.client.session.base import BaseSession
-from aiogram.methods import SendMessage, SendSticker
-from aiogram.types import Chat, Message, Update, User
+from aiogram.methods import SendMessage, SendSticker, AnswerCallbackQuery
+from aiogram.types import CallbackQuery, Chat, Message, Update, User
 
 from tg_bot.backend import BackendError, BackendUnavailable, History, ReportReceipt, ReportRejected, StubBackend
 from tg_bot.handlers import create_dispatcher
@@ -22,6 +22,8 @@ class RecordingSession(BaseSession):
         pass
 
     async def make_request(self, bot, method, timeout=None):
+        if isinstance(method, AnswerCallbackQuery):
+            return True
         if isinstance(method, SendSticker):
             self.stickers.append(method)
             return
@@ -56,6 +58,43 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
         await self.dispatcher.feed_update(self.bot, update)
+
+    async def click(self, data, user_id=101):
+        self.message_id += 1
+        user = User(id=user_id, first_name="Тест", is_bot=False)
+        msg = Message(message_id=1, date=datetime.now(timezone.utc), chat=Chat(id=user_id, type="private"), text="Обращения")
+        callback = CallbackQuery(id=str(self.message_id), from_user=user, chat_instance="test", message=msg, data=data)
+        await self.dispatcher.feed_update(self.bot, Update(update_id=self.message_id, callback_query=callback))
+
+    async def test_report_buttons_page_and_reply_validate_current_user(self):
+        from tg_bot.backend import ReportList, ReportSummary
+        self.backend.is_pshik = True
+        self.dispatcher = create_dispatcher(self.backend)
+        self.addAsyncCleanup(self.dispatcher.emit_shutdown)
+        report = ReportSummary(report_id="r", status="waiting_member", question="Когда смена?", revision="abcd1234-5678")
+        self.backend.get_reports = AsyncMock(return_value=ReportList(items=[report], more=True))
+        self.backend.reply_to_case = AsyncMock(return_value=ReportSummary(report_id="r", status="needs_review"))
+        await self.send("Мои обращения")
+        self.assertIn("reportpage:1", [b.callback_data for row in self.last_reply().reply_markup.inline_keyboard for b in row])
+        await self.click("reportpage:1")
+        self.backend.get_reports.assert_awaited_with(telegram_user_id=101, page=1)
+        await self.click("reportreply:abcd1234")
+        await self.send("С 18 до 20")
+        self.backend.get_reports.assert_any_await(telegram_user_id=101, reply_code="abcd1234")
+        self.backend.reply_to_case.assert_awaited_once_with(telegram_user_id=101, report_id="r", revision="abcd1234-5678", text="С 18 до 20")
+
+    async def test_menu_hides_organizer_and_transfer_options(self):
+        self.backend.is_pshik = True
+        self.dispatcher = create_dispatcher(self.backend)
+        self.addAsyncCleanup(self.dispatcher.emit_shutdown)
+        await self.open_report()
+        labels = [b.text for row in self.last_reply().reply_markup.keyboard for b in row]
+        self.assertNotIn("Перевод", labels)
+        await self.send("Отмена")
+        await self.send("Помощь")
+        await self.send("Как пользоваться ботом")
+        self.assertNotIn("/journal", self.last_reply().text)
+        self.assertNotIn("/cancel", self.last_reply().text)
 
     def last_reply(self, chat_id=101):
         return next(reply for reply in reversed(self.telegram.sent) if reply.chat_id == chat_id)
@@ -192,7 +231,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
         self.backend.get_reports.assert_awaited_once_with(telegram_user_id=101, report_id="mine")
         text = self.last_reply().text
         self.assertIn("Укажите время смены", text)
-        self.assertIn("/reply abcd1234", text)
+        self.assertIn("Мои обращения", text)
         self.assertNotIn("чужой", text)
 
     async def test_paid_result_is_shown_with_the_right_to_object(self):
@@ -206,7 +245,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
         text = self.last_reply().text
         self.assertIn("7 PSH", text)
         self.assertIn(tx, text)
-        self.assertIn("/reply ab12cd34", text)
+        self.assertIn("Мои обращения", text)
 
     async def test_unavailable_status_does_not_retry_the_confirmed_submission(self):
         await self.open_reward()
@@ -261,6 +300,19 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sent["ref"], expected)
             self.assertNotIn("program", sent)
 
+    async def test_admin_answer_is_labelled_only_when_proven(self):
+        from tg_bot.backend import ReportList, ReportSummary
+        self.backend.is_pshik = True
+        self.dispatcher = create_dispatcher(self.backend)
+        self.addAsyncCleanup(self.dispatcher.emit_shutdown)
+        self.backend.get_reports = AsyncMock(return_value=ReportList(items=[
+            ReportSummary(report_id="1", status="resolved", resolution="Проверим", answer_by_admin=True),
+            ReportSummary(report_id="2", status="resolved", resolution="Автоматическое решение"),
+        ]))
+        await self.send("Мои обращения")
+        self.assertIn("Ответ администратора: Проверим", self.last_reply().text)
+        self.assertIn("Ответ по обращению: Автоматическое решение", self.last_reply().text)
+
     async def test_minimum_decision_can_be_contested(self):
         from tg_bot.backend import ReportList, ReportSummary
         self.backend.is_pshik = True
@@ -272,7 +324,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
         self.backend.reply_to_case = AsyncMock(return_value=ReportSummary(report_id="r", status="needs_review"))
         await self.send("Мои обращения")
         self.assertIn("29 мин", self.last_reply().text)
-        self.assertIn("/reply abcd1234", self.last_reply().text)
+        self.assertEqual(self.last_reply().reply_markup.inline_keyboard[0][0].callback_data, "reportreply:abcd1234")
         await self.send("/reply abcd1234 Я отработал больше")
         self.backend.reply_to_case.assert_awaited_once_with(
             telegram_user_id=101, report_id="r", revision="abcd1234-5678", text="Я отработал больше")
@@ -290,8 +342,8 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
         await self.send("Мои обращения")
         self.assertIn("21 PSH", self.last_reply().text)
         self.assertIn("3 ч 30 мин по ставке 6 PSH/ч", self.last_reply().text)
-        self.assertEqual(self.last_reply().text.count(tx), 1)
-        self.assertIn("/reply abcd1234", self.last_reply().text)
+        self.assertEqual(self.last_reply().text.count(tx), 0)
+        self.assertEqual(self.last_reply().reply_markup.inline_keyboard[0][0].callback_data, "reportreply:abcd1234")
         await self.send("/reply abcd1234 Речь о другой смене")
         self.backend.reply_to_case.assert_awaited_once_with(
             telegram_user_id=101, report_id="r", revision="abcd1234-5678", text="Речь о другой смене")
@@ -310,7 +362,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
         message = self.last_reply().text
         self.assertIn("21 PSH", message)
         self.assertIn(tx, message)
-        self.assertIn("/reply 87654321", message)
+        self.assertIn("Мои обращения", message)
         self.assertNotIn("повторно проверит", message)
 
     async def test_reply_uses_the_current_users_pending_revision(self):
@@ -323,7 +375,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
         self.backend.get_reports = AsyncMock(return_value=ReportList(items=[pending]))
         self.backend.reply_to_case = AsyncMock()
         await self.send("Мои обращения")
-        self.assertIn("/reply abcd1234", self.last_reply().text)
+        self.assertEqual(self.last_reply().reply_markup.inline_keyboard[0][0].callback_data, "reportreply:abcd1234")
         await self.send("/reply 12345678 Вечером")
         self.backend.reply_to_case.assert_not_awaited()
         await self.send("/reply ABCD1234 С 18 до 20")
@@ -346,7 +398,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(self.backend.login_url, self.last_reply().text)
         self.backend.login_url = None
         await self.send("Баланс")
-        self.assertIn("привязки Telegram пока отключены", self.last_reply().text)
+        self.assertIn("откройте профиль", self.last_reply().text)
         self.assertNotIn("/link", self.last_reply().text)
 
     async def test_no_manual_code_redeemed_in_login_mode(self):
@@ -381,7 +433,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Тестовый режим", reply.text)
         self.assertEqual(
             [[button.text for button in row] for row in reply.reply_markup.keyboard],
-            [["Баланс", "История"], ["Помощь", "Мои обращения"]],
+            [["Баланс", "История"], ["Помощь", "Мои обращения"], ["Уведомления"]],
         )
 
     async def test_help_provides_bot_guide_without_an_arbiter(self):

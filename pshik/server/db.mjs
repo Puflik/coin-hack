@@ -42,6 +42,7 @@ function caseRow(row) {
     ref: row.reference, source: row.source, text: row.body, status: row.status, createdAt: time(row.created_at),
     amount: num(row.result_amount), tx: row.result_tx_hash ?? undefined, answer: row.legacy_answer ?? undefined,
     checkedBy: row.manual_review_admin_id ?? addressOut(row.manual_review_by),
+    answerByAdmin: row.resolution_actor != null && row.resolution_actor !== 'arbiter' && row.resolution_reason === row.legacy_answer,
     approvedBy: row.approved_admin_id ?? addressOut(row.approved_by), approvalAt: time(row.approved_at),
   };
   if (row.active_revision_id) {
@@ -72,9 +73,11 @@ const selectCases = sql`SELECT c.*,
     r.program_id AS revision_program, r.member_id AS revision_member,
     r.report_signature, r.confirmed_minutes, r.hourly_rate_psh, r.expected_psh, r.already_paid,
     r.confirmed_by, r.confirmed_admin_id, r.confirmed_at, d.outcome, d.source AS review_source, d.explanation, d.model_explanation,
-    d.created_at AS reviewed_at, p.approved_by, p.approved_admin_id, p.approved_at
+    d.created_at AS reviewed_at, p.approved_by, p.approved_admin_id, p.approved_at,
+    cr.actor AS resolution_actor, cr.reason AS resolution_reason
   FROM cases c LEFT JOIN case_revisions r ON r.id = c.active_revision_id
-  LEFT JOIN case_recommendations d ON d.revision_id = r.id LEFT JOIN payouts p ON p.revision_id = r.id`;
+  LEFT JOIN case_recommendations d ON d.revision_id = r.id LEFT JOIN payouts p ON p.revision_id = r.id
+  LEFT JOIN case_resolutions cr ON cr.case_id = c.id`;
 
 export function repository(db) {
   const rows = async (query) => (await db.execute(query)).rows;
