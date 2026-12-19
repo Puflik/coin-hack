@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from aiogram.fsm.context import FSMContext
 from arbiter_demo.contracts import ArbiterContext, ArbiterReply
-from tg_bot.backend import StubBackend, ReportPrograms, ReportProgram, ReportReceipt
+from tg_bot.backend import StubBackend, ReportPrograms, ReportProgram, ReportReceipt, Balance, BackendUnavailable
 from tests import test_handlers
 from aiogram import Bot
 from aiogram.types import Chat, Message, Update, User
@@ -37,6 +37,18 @@ class ChatClaimTests(unittest.IsolatedAsyncioTestCase):
         await self.send('№6 · Мероприятие'); await self.send('Создать обращение')
         args=self.backend.create_report.await_args.kwargs
         self.assertEqual(args['text'],text); self.assertEqual(args['program'],5); self.assertTrue(args['confirmedMissing'])
+        from tg_bot.handlers import STICKERS
+        self.assertEqual(self.telegram.stickers[-1].sticker, STICKERS['created'])
+
+    async def test_balance_and_unavailable_stickers(self):
+        from tg_bot.handlers import STICKERS
+        self.backend.get_balance=AsyncMock(return_value=Balance(amount=7))
+        await self.send('Баланс')
+        self.assertIn('7 PSH',self.telegram.sent[-1].text)
+        self.assertEqual(self.telegram.stickers[-1].sticker,STICKERS['balance'])
+        self.backend.ask_arbiter=AsyncMock(side_effect=BackendUnavailable())
+        await self.send('/arbiter'); await self.send('Помоги')
+        self.assertEqual(self.telegram.stickers[-1].sticker,STICKERS['unavailable'])
 
     async def test_free_text_from_main_menu_starts_claim(self):
         self.backend.ask_arbiter=AsyncMock(return_value=ArbiterReply(answer='ok',context=ArbiterContext(topic='dispute',dispute_topic='order')))
@@ -52,3 +64,17 @@ class ChatClaimTests(unittest.IsolatedAsyncioTestCase):
                 await self.send('Создать обращение')
                 self.assertEqual(self.backend.create_report.await_args.kwargs['topic'],topic)
                 self.assertEqual(self.backend.create_report.await_args.kwargs['text'],'У меня проблема, помогите')
+
+class StickerFormattingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_sticker_mapping_and_message_splitting(self):
+        from tg_bot.handlers import STICKERS, send_status_sticker, pack_blocks
+        self.assertIn('hsgACbYFxS', STICKERS['balance'])
+        self.assertIn('KBqQACGv55S', STICKERS['created'])
+        self.assertIn('LAsgACY295S', STICKERS['unavailable'])
+        message=SimpleNamespace(answer_sticker=AsyncMock())
+        for kind in ('balance','created','unavailable'):
+            await send_status_sticker(message,kind)
+        self.assertEqual([x.args[0] for x in message.answer_sticker.await_args_list], [STICKERS[x] for x in ('balance','created','unavailable')])
+        chunks=pack_blocks(['x'*3900,'y'*3900])
+        self.assertTrue(all(len(x)<=3800 for x in chunks))
+        self.assertEqual(''.join(chunks),'x'*3900+'y'*3900)

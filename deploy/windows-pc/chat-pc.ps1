@@ -2,7 +2,7 @@ param([ValidateSet("model","chat")][string]$Mode)
 $ErrorActionPreference='Stop'
 $root=$PSScriptRoot
 $base=$root
-$allowed = @('LOCAL_LLM_API_KEY','LOCAL_LLM_URL','LOCAL_LLM_MODEL','LOCAL_LLM_CONCURRENCY','LOCAL_LLM_DISABLE_THINKING','PSH_CHAT_TOKEN','QWEN_DIR','QWEN_MODEL','QWEN_CTX_SIZE','QWEN_PARALLEL','QWEN_MOE_CACHE_MIB')
+$allowed = @('LOCAL_LLM_API_KEY','LOCAL_LLM_URL','LOCAL_LLM_MODEL','LOCAL_LLM_CONCURRENCY','LOCAL_LLM_WAIT_SECONDS','LOCAL_LLM_DISABLE_THINKING','PSH_CHAT_TOKEN','QWEN_DIR','QWEN_MODEL','QWEN_CTX_SIZE','QWEN_PARALLEL','QWEN_MOE_CACHE_MIB')
 foreach($line in Get-Content (Join-Path $base 'runtime.env')) {
  if($line -match '^([A-Z0-9_]+)=(.*)$' -and $allowed -contains $Matches[1]) { [Environment]::SetEnvironmentVariable($Matches[1],$Matches[2],'Process') }
 }

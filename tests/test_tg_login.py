@@ -156,6 +156,8 @@ class LoginFlow(unittest.IsolatedAsyncioTestCase):
                    PSH_TELEGRAM_LINK_TOKEN="z"*32, PSH_TELEGRAM_ORIGIN=origin)
         with patch.dict(os.environ, env, clear=True):
             self.assertEqual(Settings.from_env().login_origin, origin)
+            os.environ["PSH_TELEGRAM_ORIGIN"] = "https://example.org"
+            self.assertEqual(Settings.from_env().login_origin, "https://example.org")
             os.environ["PSH_TELEGRAM_ORIGIN"] = "http://example.org"
             with self.assertRaises(StartupError):
                 Settings.from_env()
@@ -188,7 +190,9 @@ class LoginFlow(unittest.IsolatedAsyncioTestCase):
             message = SimpleNamespace(from_user=SimpleNamespace(id=101, full_name="<Test>"), answer=AsyncMock(),
                                       chat=SimpleNamespace(id=101, type="private"))
             await pair_request(message, backend, key)
-            query = SimpleNamespace(data="pair:"+key, message=message, from_user=SimpleNamespace(id=102), answer=AsyncMock())
+            data = message.answer.await_args.kwargs["reply_markup"].inline_keyboard[0][0].callback_data
+            self.assertNotEqual(data, "pair:"+key)
+            query = SimpleNamespace(data=data, message=message, from_user=SimpleNamespace(id=102), answer=AsyncMock())
             await pair_button(query, backend)
             self.assertNotIn("ticket", await (await check()).text())
             query.from_user = message.from_user
@@ -202,3 +206,31 @@ class LoginFlow(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await client.post("/telegram/confirm",headers=HEADERS,data={"ticket":ticket},
                                               cookies={**flow,"pshik_session":SESSION})).status,200)
             self.link.assert_awaited_once_with(SESSION,101)
+
+    async def test_inline_pair_requires_private_button_and_original_sender(self):
+        from types import SimpleNamespace
+        from tg_bot.pairing import Pairings, pair_request, pair_button
+        backend = SimpleNamespace(pairings=Pairings())
+        key = backend.pairings.create("session", "browser")
+        item = backend.pairings.get(key)
+        sender = SimpleNamespace(id=101, full_name="Test")
+        msg = SimpleNamespace(from_user=sender, chat=SimpleNamespace(id=101, type="private"), answer=AsyncMock())
+        await pair_request(msg, backend, key)
+        buttons = msg.answer.await_args.kwargs["reply_markup"].inline_keyboard[0]
+        query = SimpleNamespace(data="pair:"+key, message=None, inline_message_id="inline",
+                                from_user=sender, answer=AsyncMock())
+        await pair_button(query, backend)
+        self.assertFalse(item.accepted)
+        query.data = buttons[0].callback_data
+        query.from_user = SimpleNamespace(id=102)
+        await pair_button(query, backend)
+        self.assertFalse(item.accepted)
+        query.from_user = sender
+        query.message = SimpleNamespace(chat=SimpleNamespace(id=101, type="group"))
+        await pair_button(query, backend)
+        self.assertFalse(item.accepted)
+        query.message = None
+        await pair_button(query, backend)
+        self.assertTrue(item.accepted)
+        await pair_button(query, backend)
+        self.assertIn("Уже подтверждено", query.answer.await_args.args[0])

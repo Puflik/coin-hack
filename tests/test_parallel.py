@@ -21,6 +21,8 @@ class ParallelTests(unittest.IsolatedAsyncioTestCase):
             local = Settings.from_env()
         self.assertEqual((giga.concurrency, giga.requests_per_minute), (1, 2))
         self.assertEqual((local.concurrency, local.requests_per_minute), (4, 0))
+        self.assertEqual(local.wait_seconds, 20)
+        self.assertEqual(giga.wait_seconds, 5)
 
     async def test_parallel_slots_and_cancellation(self):
         queue = ModelQueue(concurrency=4)

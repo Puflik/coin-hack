@@ -4,7 +4,7 @@ from uuid import UUID
 import logging
 import re
 import unicodedata
-from datetime import timezone
+from datetime import timezone, timedelta
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.enums import ChatType
@@ -17,7 +17,6 @@ from aiogram.types import (
     CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, Message, ReplyKeyboardMarkup, User,
 )
 
-from .journal import journal
 from .pairing import pair_button, pair_request
 from .alerts import RewardWatcher, parse_button, rewards
 from .backend import (
@@ -26,6 +25,7 @@ from .backend import (
     ReportSummary, ReportTopic, WalletNotLinked,
 )
 from .help_text import BOT_GUIDE
+from .journal import journal
 from .reviews import (
     ADVICE, Organizer, checks, duration_label, follow_button, follow_keyboard, read_minutes, registration_note,
     review_button, reviews, time_note,
@@ -39,6 +39,7 @@ HELP = "Помощь"
 HOW_TO_USE = "Как пользоваться ботом"
 REPORT = "Подать обращение"
 MY_REPORTS = "Мои обращения"
+NOTIFICATIONS = "Уведомления"
 CANCEL = "Отмена"
 RETRY = "Повторить отправку"
 SKIP = "Пропустить"
@@ -85,7 +86,7 @@ def draft_menu(report: dict) -> ReplyKeyboardMarkup:
 TOPICS: dict[ReportTopic, str] = {
     "reward": "Начисление за событие", "order": "Заказ и выдача", "transfer": "Перевод", "other": "Другое",
 }
-TOPIC_BUTTONS = {label: key for key, label in TOPICS.items()}
+TOPIC_BUTTONS = {label: key for key, label in TOPICS.items() if key != "transfer"}
 DEMO_CASES: dict[str, DemoCase] = {
     "Пропущено начисление": "missing_payment",
     "Выплата уже есть": "already_paid",
@@ -107,6 +108,7 @@ MENU = ReplyKeyboardMarkup(
     keyboard=[
         [KeyboardButton(text=BALANCE), KeyboardButton(text=HISTORY)],
         [KeyboardButton(text=HELP), KeyboardButton(text=MY_REPORTS)],
+        [KeyboardButton(text=NOTIFICATIONS)],
     ],
     resize_keyboard=True,
 )
@@ -148,7 +150,7 @@ def link_guide(backend: Backend) -> str:
         return ("Войдите в кошелёк «Пшика» в браузере и откройте ссылку в этом же браузере. "
                 "Выберите «Подключить Telegram» и подтвердите свой аккаунт.\n" + backend.login_url)
     if backend.is_pshik:
-        return "Новые привязки Telegram пока отключены. Обратитесь к организатору."
+        return "Войдите на сайте, откройте профиль и выберите «Подключить Telegram». Затем подтвердите запрос в боте."
     return LINK_GUIDE
 
 
@@ -164,7 +166,7 @@ async def greet_linked(bot: Bot, backend: Backend, user_id: int) -> bool:
         balance = await backend.get_balance(telegram_user_id=user_id)
         if balance is None:
             return False
-        await bot.send_message(user_id, welcome(balance.amount) + "\nУведомления — /notify_on или /notify_off.", reply_markup=MENU)
+        await bot.send_message(user_id, welcome(balance.amount), reply_markup=MENU)
     except (BackendError, TelegramAPIError, TimeoutError):
         return False
     return True
@@ -182,6 +184,7 @@ class Report(StatesGroup):
     ai_confirm = State()
     clarify = State()
     pending = State()
+    reply = State()
 
 
 def create_dispatcher(backend: Backend, watcher: RewardWatcher | None = None) -> Dispatcher:
@@ -199,11 +202,9 @@ def create_router(*, has_demo_cases: bool = False, is_pshik: bool = False) -> Ro
     router.message.register(start, CommandStart())
     if is_pshik:
         router.callback_query.register(pair_button, F.data.regexp(r"^(?:cancel)?pair:[a-zA-Z0-9_-]{32}$"))
-        router.message.register(journal, menu_states, Command("journal"))
-        router.message.register(checks, StateFilter(None), Command("checks"))
-        router.message.register(reviews, StateFilter(None), Command("reviews", "reviewed", "reviews_on", "reviews_off"))
-        router.callback_query.register(follow_button, F.data.startswith("follow:"))
-        router.callback_query.register(review_button, F.data.startswith("review:"))
+        router.callback_query.register(notification_button, F.data.regexp(r"^notify:(?:on|off)$"))
+        router.callback_query.register(report_page_button, F.data.regexp(r"^reportpage:[0-9]{1,4}$"))
+        router.callback_query.register(report_reply_button, F.data.regexp(r"^reportreply:[a-f0-9]{8}$"))
         router.message.register(link_wallet, Command("link"))
         router.message.register(notifications, Command("notify_on", "notify_off"))
         router.callback_query.register(receipt_button, F.data.startswith("receipt:"))
@@ -211,6 +212,11 @@ def create_router(*, has_demo_cases: bool = False, is_pshik: bool = False) -> Ro
         router.callback_query.register(venue_button, F.data.startswith("venue:"))
         router.callback_query.register(reward_button, F.data.startswith("reward:"))
         router.message.register(reply_to_case, menu_states, Command("reply"))
+        router.message.register(journal, menu_states, Command("journal"))
+        router.message.register(checks, StateFilter(None), Command("checks"))
+        router.message.register(reviews, StateFilter(None), Command("reviews", "reviewed", "reviews_on", "reviews_off"))
+        router.callback_query.register(follow_button, F.data.startswith("follow:"))
+        router.callback_query.register(review_button, F.data.startswith("review:"))
         router.message.register(show_reports, menu_states, Command("reports"))
     router.message.register(show_user_id, Command("id"))
     router.message.register(cancel, Command("cancel"))
@@ -221,10 +227,9 @@ def create_router(*, has_demo_cases: bool = False, is_pshik: bool = False) -> Ro
         router.message.register(show_demo_cases, menu_states, Command("demo"))
         router.message.register(choose_demo_case, menu_states, F.text.in_(DEMO_CASES))
     router.message.register(unknown_command, F.text.startswith("/"))
-    if is_pshik:
-        router.message.register(read_minutes, Organizer.minutes)
     router.message.register(show_balance, menu_states, F.text == BALANCE)
     router.message.register(show_history, menu_states, F.text == HISTORY)
+    router.message.register(notification_menu, menu_states, F.text == NOTIFICATIONS)
     router.message.register(show_reports, menu_states, F.text == MY_REPORTS)
     router.message.register(show_bot_guide, Help.active, F.text == HOW_TO_USE)
     router.message.register(begin_report, Help.active, F.text == REPORT)
@@ -232,6 +237,9 @@ def create_router(*, has_demo_cases: bool = False, is_pshik: bool = False) -> Ro
         router.message.register(read_report_topic, Report.topic, F.text.in_(TOPIC_BUTTONS))
         router.message.register(prompt_topic, Report.topic)
         router.message.register(read_report_reference, Report.reference)
+    if is_pshik:
+        router.message.register(read_minutes, Organizer.minutes)
+    router.message.register(read_case_reply, Report.reply, F.text)
     router.message.register(ai_event, Report.ai_event)
     router.message.register(ai_confirm, Report.ai_confirm)
     router.message.register(retry_report, Report.pending, F.text == RETRY)
@@ -248,6 +256,58 @@ def create_router(*, has_demo_cases: bool = False, is_pshik: bool = False) -> Ro
     return router
 
 
+# Sticker file identifiers returned by Telegram for PshikKoin, in set order.
+STICKERS = {
+    "balance": "CAACAgIAAxUAAWsle50Qhw7ffXJ_aOCRL7f7boHEAALhsgACbYFxSNm8BPwvkiZ8PQQ",
+    "created": "CAACAgIAAxUAAWsle51gxTqgqGyqnYp9uKXjVe8mAAKBqQACGv55SAyBzIjDuKf-PQQ",
+    "unavailable": "CAACAgIAAxUAAWsle52tUEqWjh_i37IHCn7ZNntKAALAsgACY295SCiexT0ugSFBPQQ",
+}
+
+
+async def send_status_sticker(message: Message, kind: str) -> None:
+    try:
+        await message.answer_sticker(STICKERS[kind])
+    except TelegramAPIError:
+        logger.warning("Не удалось отправить стикер для %s.", kind)
+
+
+def pack_blocks(blocks: list[str], limit: int = 3800) -> list[str]:
+    messages = []
+    current = ""
+    for block in blocks:
+        while len(block) > limit:
+            if current:
+                messages.append(current)
+                current = ""
+            messages.append(block[:limit])
+            block = block[limit:]
+        if current and len(current) + len(block) + 2 > limit:
+            messages.append(current)
+            current = ""
+        current = current + "\n\n" + block if current else block
+    if current:
+        messages.append(current)
+    return messages
+
+
+def notification_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔔 Включить", callback_data="notify:on"),
+                                                  InlineKeyboardButton(text="🔕 Выключить", callback_data="notify:off")]])
+
+
+async def notification_menu(message: Message) -> None:
+    await message.answer("🔔 Уведомления о начислениях", reply_markup=notification_keyboard())
+
+
+async def notification_button(query: CallbackQuery, backend: Backend, watcher: RewardWatcher | None) -> None:
+    if not isinstance(query.message, Message) or query.message.chat.type != ChatType.PRIVATE or query.message.chat.id != query.from_user.id:
+        await query.answer("Откройте настройки в личном чате.", show_alert=True)
+        return
+    await query.answer()
+    command = "notify_on" if query.data == "notify:on" else "notify_off"
+    await notifications(query.message, query.from_user, CommandObject(prefix="/", command=command), backend, watcher)
+
+
 async def notifications(message: Message, event_from_user: User, command: CommandObject,
                         backend: Backend, watcher: RewardWatcher | None) -> None:
     if watcher is None:
@@ -256,7 +316,7 @@ async def notifications(message: Message, event_from_user: User, command: Comman
     if command.command == "notify_off":
         watcher.disable(event_from_user.id)
         await watcher.persist(event_from_user.id)
-        await message.answer("Уведомления отключены. Включить снова — /notify_on.")
+        await message.answer("🔕 Уведомления отключены.", reply_markup=notification_keyboard())
         return
     try:
         await watcher.enable(event_from_user.id)
@@ -265,7 +325,7 @@ async def notifications(message: Message, event_from_user: User, command: Comman
     except BackendError:
         await message.answer(UNAVAILABLE)
     else:
-        await message.answer("Уведомления о начислениях включены. Отключить — /notify_off.")
+        await message.answer("🔔 Уведомления о начислениях включены.", reply_markup=notification_keyboard())
 
 
 async def reward_button(query: CallbackQuery, state: FSMContext, backend: Backend) -> None:
@@ -340,7 +400,7 @@ async def start(message: Message, state: FSMContext, backend: Backend) -> None:
                 await message.answer(UNAVAILABLE, reply_markup=MENU)
                 return
             if balance is not None:
-                await message.answer(welcome(balance.amount) + "\nУведомления — /notify_on или /notify_off.", reply_markup=MENU)
+                await message.answer(welcome(balance.amount), reply_markup=MENU)
                 return
             text = (
                 "Привет! Я Пшик-бот 🌿\n\n"
@@ -419,7 +479,9 @@ async def show_balance(message: Message, event_from_user: User, backend: Backend
             logger.info("Баланс: кошелёк отсутствует.")
             return
         title = "Учебный баланс" if backend.is_demo or balance.demo else "Баланс"
-        await message.answer(f"{title}: {balance.amount} (в койнах).")
+        await message.answer(f"🌿 {title}: {balance.amount} PSH")
+        if backend.is_pshik:
+            await send_status_sticker(message, "balance")
         logger.info("Баланс отправлен.")
 
 
@@ -444,16 +506,15 @@ async def show_history(message: Message, event_from_user: User, backend: Backend
             await message.answer(f"{title}: операций пока нет.")
             logger.info("История: операций пока нет.")
             return
-        lines = [f"{title} · время UTC"]
+        blocks = [f"📋 {title}\nПоследние операции · время Екатеринбурга"]
+        local = timezone(timedelta(hours=5))
         for item in history.items:
-            occurred_at = item.occurred_at.astimezone(timezone.utc)
+            occurred_at = item.occurred_at.astimezone(local)
             description = " ".join(item.description.split())
-            lines.append(f"{occurred_at:%d.%m.%Y %H:%M} · {item.amount:+d} · {description}")
-            if counterparty := item.counterparty_name or item.counterparty:
-                lines.append(f"Участник: {counterparty}")
-            if item.tx:
-                lines.append(f"Операция: {item.tx}")
-        await message.answer("\n".join(lines))
+            block = f"{'🟢' if item.amount >= 0 else '🔴'} {item.amount:+d} PSH · {description}\n{occurred_at:%d.%m.%Y %H:%M}"
+            blocks.append(block)
+        for chunk in pack_blocks(blocks):
+            await message.answer(chunk)
         logger.info("История отправлена.")
 
 
@@ -471,7 +532,7 @@ async def reply_to_case(message: Message, event_from_user: User, command: Comman
     code, _, text = (command.args or "").strip().partition(" ")
     code = code.lower()
     if not re.fullmatch(r"[a-f0-9]{8}", code) or not text.strip() or len(text) > 800:
-        await message.answer("Откройте «Мои обращения» и ответьте командой /reply КОД ТЕКСТ. До 800 символов.")
+        await message.answer("Откройте «Мои обращения» и нажмите кнопку ответа. До 800 символов.")
         return
     try:
         cases = await backend.get_reports(telegram_user_id=event_from_user.id, reply_code=code)
@@ -490,21 +551,50 @@ async def reply_to_case(message: Message, event_from_user: User, command: Comman
     if detail := report_outcome(result):
         await message.answer(detail)
         return
-    if watcher and result.team_answered is False and len(result.report_id) <= 56:
-        await message.answer("Уточнение принято. Организатор повторно проверит табель.",
-                             reply_markup=follow_keyboard(result.report_id))
-        return
     if result.clarification_received and result.team_answered is None:
         await message.answer("Уточнение принято. Обращение остаётся открытым.")
     else:
         await message.answer("Уточнение принято. Организатор повторно проверит табель.")
 
 
+async def report_page_button(query: CallbackQuery, backend: Backend) -> None:
+    if not isinstance(query.message, Message) or query.message.chat.type != ChatType.PRIVATE or query.message.chat.id != query.from_user.id:
+        await query.answer("Откройте обращения в личном чате.", show_alert=True)
+        return
+    await query.answer()
+    await show_reports(query.message, query.from_user, backend, page=int(query.data.split(":")[1]))
+
+
+async def report_reply_button(query: CallbackQuery, state: FSMContext) -> None:
+    if not isinstance(query.message, Message) or query.message.chat.type != ChatType.PRIVATE or query.message.chat.id != query.from_user.id:
+        await query.answer("Откройте обращения в личном чате.", show_alert=True)
+        return
+    if await state.get_state() not in {None, Help.active.state}:
+        await query.answer("Сначала завершите текущее действие или нажмите «Отмена».", show_alert=True)
+        return
+    await state.set_data({"reply_code": query.data.split(":")[1]})
+    await state.set_state(Report.reply)
+    await query.answer()
+    await query.message.answer("Напишите ответ одним сообщением, до 800 символов.", reply_markup=REPORT_MENU)
+
+
+async def read_case_reply(message: Message, state: FSMContext, event_from_user: User, backend: Backend,
+                          watcher: RewardWatcher | None = None) -> None:
+    text = (message.text or "").strip()
+    if not text or len(text) > 800:
+        await message.answer("Напишите ответ одним сообщением, до 800 символов.", reply_markup=REPORT_MENU)
+        return
+    code = (await state.get_data()).get("reply_code", "")
+    await reply_to_case(message, event_from_user, CommandObject(prefix="/", command="reply", args=code + " " + text), backend, watcher)
+    await state.clear()
+    await message.answer("Выберите действие в меню.", reply_markup=MENU)
+
+
 async def show_reports(message: Message, event_from_user: User, backend: Backend,
-                       command: CommandObject | None = None) -> None:
-    number = (command.args or "1").strip() if command else "1"
+                       command: CommandObject | None = None, page: int | None = None) -> None:
+    number = str(page + 1) if page is not None else ((command.args or "1").strip() if command else "1")
     if not re.fullmatch(r"[1-9][0-9]{0,3}", number):
-        await message.answer("Укажите номер страницы, например /reports 2")
+        await message.answer("Не удалось открыть страницу. Выберите «Мои обращения».")
         return
     index = int(number) - 1
     try:
@@ -522,7 +612,8 @@ async def show_reports(message: Message, event_from_user: User, backend: Backend
         return
 
     if not reports.items and index:
-        await message.answer("На этой странице нет обращений. Вернуться к последним — /reports")
+        await message.answer("На этой странице нет обращений.", reply_markup=InlineKeyboardMarkup(
+            inline_keyboard=[[InlineKeyboardButton(text="◀️ Предыдущая страница", callback_data=f"reportpage:{index - 1}")]]))
         return
     if not reports.items:
         text = "Тестовая заглушка не сохраняет обращения." if backend.is_demo else "Обращений пока нет."
@@ -530,14 +621,12 @@ async def show_reports(message: Message, event_from_user: User, backend: Backend
         return
 
     title = "Учебные обращения" if reports.demo else "Мои обращения"
-    blocks = [f"{title} · страница {number}" if index else f"{title} · последние {REPORTS_LIMIT}"]
+    blocks = [f"📬 {title} · страница {number}" if index else f"📬 {title} · последние {REPORTS_LIMIT}"]
     for report in reports.items:
         status = REPORT_STATUSES[report.status]
         if report.status in {"approved", "already_paid"} and report.amount is not None:
             status += f" {report.amount} PSH"
-        block = f"№ {report.report_id} · {status}"
-        if report.topic:
-            block += f"\n{TOPICS.get(report.topic, report.topic)}"
+        block = f"📌 {TOPICS.get(report.topic, report.topic) if report.topic else 'Обращение'}\n{status} · № {report.report_id}"
         details = [
             report.created_at.astimezone(timezone.utc).strftime("%d.%m.%Y %H:%M UTC") if report.created_at else "",
             report.ref if report.ref and report.ref.lower() != (report.tx or "").lower() else "",
@@ -552,34 +641,38 @@ async def show_reports(message: Message, event_from_user: User, backend: Backend
             block += "\n" + ADVICE[report.team_advice]
         if report.calculation and report.status in {"approved", "already_paid", "awaiting_approval"}:
             block += f"\n{report.calculation}"
-        if report.tx and report.status in {"approved", "already_paid"}:
-            block += f"\nКвитанция · {report.tx}"
         if report.text:
-            block += "\n" + (report.text if len(report.text) <= 200 else report.text[:199] + "…")
+            block += "\nОписание: " + (report.text if len(report.text) <= 200 else report.text[:199] + "…")
         if report.status in {"waiting_member", "in_review", "needs_review"} and (question := clarification(report)):
             block += "\n" + question
         if report.evidence_note:
             block += "\n" + report.evidence_note
-        if report.status == "resolved" and report.resolution:
-            block += f"\n{report.resolution}"
+        if report.resolution and (report.status == "resolved" or report.answer_by_admin):
+            label = "💬 Ответ администратора" if report.answer_by_admin else "💬 Ответ по обращению"
+            block += f"\n{label}: {report.resolution}"
         if report.status in {"already_paid", "resolved"} and report.revision:
-            block += f"\nЕсли не согласны, напишите /reply {report.revision[:8]} и причину."
+            block += "\nНе согласны с решением? Нажмите кнопку ответа ниже."
         if report.review is not None:
             if report.status not in {"approved", "already_paid"}:
                 block += f"\nИтог проверки. {report.review.explanation}"
         elif recommendation := report.demo_review:
             block += f"\n{describe_review(recommendation)}"
         blocks.append(block)
+    buttons = []
+    for report in reports.items:
+        code = (report.revision or "")[:8]
+        if re.fullmatch(r"[a-f0-9]{8}", code) and (report.status in {"waiting_member", "already_paid", "resolved"} or (report.status in {"in_review", "needs_review"} and report.question)):
+            buttons.append([InlineKeyboardButton(text=f"✍️ Ответить · № {report.report_id}"[:64], callback_data="reportreply:" + code)])
+    pages = []
+    if index:
+        pages.append(InlineKeyboardButton(text="◀️ Предыдущая страница", callback_data=f"reportpage:{index - 1}"))
     if backend.is_pshik and reports.more and index < 9998:
-        blocks.append(f"Более ранние обращения — /reports {index + 2}")
-    page = blocks[0]
-    for block in blocks[1:]:
-        if len(page) + len(block) + 2 > 4000:
-            await message.answer(page)
-            page = block
-        else:
-            page += "\n\n" + block
-    await message.answer(page)
+        pages.append(InlineKeyboardButton(text="Следующая страница ▶️", callback_data=f"reportpage:{index + 1}"))
+    if pages:
+        buttons.append(pages)
+    chunks = pack_blocks(blocks)
+    for i, chunk in enumerate(chunks):
+        await message.answer(chunk, reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons) if buttons and i == len(chunks) - 1 else None)
     if backend.is_pshik:
         await offer_venues(message, reports.items)
         await offer_receipts(message, reports.items)
@@ -853,8 +946,7 @@ async def open_help(message: Message, state: FSMContext, backend: Backend) -> No
 
 
 async def show_bot_guide(message: Message, backend: Backend) -> None:
-    extra = "\nОтветственным за мероприятие доступен журнал смен и назначений — /journal." if backend.is_pshik else ""
-    await message.answer(BOT_GUIDE + extra, reply_markup=HELP_MENU)
+    await message.answer(BOT_GUIDE, reply_markup=HELP_MENU)
 
 
 async def read_arbiter_question(
@@ -886,6 +978,8 @@ async def read_arbiter_question(
             "Сейчас арбитр недоступен. Справку и форму обращения можно открыть кнопками ниже.",
             reply_markup=HELP_MENU,
         )
+        if backend.is_pshik:
+            await send_status_sticker(message, "unavailable")
         return
     if backend.is_pshik and reply.context and reply.context.topic == "dispute" and reply.context.dispute_topic in TOPICS:
         topic = reply.context.dispute_topic
@@ -1109,11 +1203,12 @@ def report_outcome(report: ReportSummary) -> str:
         if report.calculation:
             text += f"\n{report.calculation}"
     elif report.status == "resolved" and report.resolution:
-        text = report.resolution
+        label = "💬 Ответ администратора" if report.answer_by_admin else "💬 Ответ по обращению"
+        text = f"{label}: {report.resolution}"
     else:
         return ""
     if report.revision and re.fullmatch(r"[a-f0-9]{8}", report.revision[:8]):
-        text += f"\nЕсли не согласны, напишите /reply {report.revision[:8]} и причину."
+        text += "\nЕсли не согласны, откройте «Мои обращения» и нажмите кнопку ответа."
     return text
 
 
@@ -1123,7 +1218,7 @@ def clarification(report: ReportSummary) -> str:
         return ""
     note = time_note(report.time_breakdown) or registration_note(report.registration_change)
     prefix = note + "\n" if note else ""
-    return f"{prefix}{report.question}\nДля ответа напишите /reply {code} и текст уточнения."
+    return f"{prefix}{report.question}\nОткройте «Мои обращения» и нажмите кнопку ответа или напишите /reply {code} и текст уточнения."
 
 
 async def send_report(
@@ -1183,6 +1278,8 @@ async def send_report(
                     result = report_outcome(accepted)
             text += "\n" + (result or "Проверить статус можно в разделе «Мои обращения».")
     await message.answer(text, reply_markup=MENU)
+    if backend.is_pshik:
+        await send_status_sticker(message, "created")
     if accepted:
         await offer_venues(message, [accepted])
         hint = None

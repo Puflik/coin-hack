@@ -1,0 +1,34 @@
+# Публичный режим Пшика: один HTTPS-адрес, наружу открыт только сайт (порт 3000).
+# Сервисы сами поднимаются после перезагрузки, пока запущен Docker Desktop.
+services:
+  frontend:
+    restart: unless-stopped
+    environment:
+      FASTIFY_ORIGIN: ${PSH_PUBLIC_ORIGIN:?Set PSH_PUBLIC_ORIGIN}
+      FRONTEND_ORIGIN: ${PSH_PUBLIC_ORIGIN:?Set PSH_PUBLIC_ORIGIN}
+  postgres:
+    restart: unless-stopped
+  pshik:
+    restart: unless-stopped
+    environment:
+      PSH_PUBLIC_ORIGIN: ${PSH_PUBLIC_ORIGIN:?Set PSH_PUBLIC_ORIGIN}
+  arbiter:
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+  telegram:
+    restart: unless-stopped
+    # Вход через Telegram: Tailscale отдаёт /telegram/* прямо сюда, мимо Next.js.
+    ports:
+      - "127.0.0.1:4185:4185"
+    environment:
+      PSH_TELEGRAM_ORIGIN: ${PSH_TELEGRAM_ORIGIN:-}
+      TELEGRAM_LOGIN_SECRET: ${TELEGRAM_LOGIN_SECRET:-}
+      PSH_API_ORIGIN: ${PSH_PUBLIC_ORIGIN}
+      PSH_LOCAL_PAIRING: "0"
+  agent-arbiter:
+    restart: unless-stopped
+  agent-issuer:
+    restart: unless-stopped
+  agent-auditor:
+    restart: unless-stopped

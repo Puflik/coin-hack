@@ -46,6 +46,7 @@ class Settings:
     model: str = ""
     concurrency: int = 1
     queue_size: int = 16
+    wait_seconds: int = 5
     requests_per_minute: int = 0
     local_url: URL | None = None
     pshik_token: str = ""
@@ -102,6 +103,7 @@ class Settings:
             model,
             concurrency=integer_env(prefix + "_CONCURRENCY", 1, 1, 100),
             queue_size=integer_env(prefix + "_QUEUE_SIZE", 16, 0, 1000),
+            wait_seconds=integer_env(prefix + "_WAIT_SECONDS", 20 if mode == "local" else 5, 1, 120),
             requests_per_minute=integer_env(prefix + "_REQUESTS_PER_MINUTE", 2 if mode == "gigachat" else 0, 0, 10000),
             local_url=local_url, fallback_url=fallback,
             fallback_model=os.getenv("LOCAL_LLM_FALLBACK_MODEL") or model,
@@ -134,7 +136,7 @@ async def configured_app(settings: Settings) -> web.Application:
     connector = TCPConnector(ssl=gigachat_tls()) if settings.mode == "gigachat" else None
     session = ClientSession(timeout=ClientTimeout(total=10), connector=connector)
     queue = ModelQueue(
-        concurrency=settings.concurrency, queue_size=settings.queue_size,
+        concurrency=settings.concurrency, queue_size=settings.queue_size, wait_seconds=settings.wait_seconds,
         requests_per_minute=settings.requests_per_minute,
     )
     if settings.mode == "cloudru":

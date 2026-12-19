@@ -259,6 +259,7 @@ class ReportSummary(BaseModel):
     team_advice: Advice | None = None
     team_answered: bool | None = None
     question: str | None = None
+    answer_by_admin: bool = False
     resolution: Annotated[str, StringConstraints(min_length=1, max_length=400)] | None = None
     calculation: Annotated[str, StringConstraints(min_length=1, max_length=240)] | None = None
     revision: str | None = None
