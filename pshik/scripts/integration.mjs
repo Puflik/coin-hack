@@ -21,6 +21,7 @@ export const summary = (c) => ({
   status: c.status === 'open' || !c.status || c.status === 'paying' ? 'in_review' : c.status,
   amount: c.amount,
   resolution: c.answer?.slice(0,400),
+  answer_by_admin: c.answerByAdmin === true,
   review: c.review,
   demo_review: c.review?.source === 'external' ? undefined : c.review,
   topic: c.topic,
@@ -198,7 +199,7 @@ export function integration({ repo, net, seed, ledger, provider, data:management
     });
   }
 
-  async function askArbiter(path, body, timeout = 32000) {
+  async function askArbiter(path, body, timeout = 45000) {
     // A standalone conversation service must never enable the review queue.
     const chat = path === '/internal/pshik/chat' && !!env.PSH_CHAT_URL;
     const url = chat ? env.PSH_CHAT_URL : env.PSH_ARBITER_URL;

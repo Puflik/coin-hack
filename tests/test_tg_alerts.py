@@ -105,7 +105,8 @@ class RewardAlerts(unittest.IsolatedAsyncioTestCase):
             })]
         w = RewardWatcher(self.bot, self.backend)
         await w.restore()
-        self.assertIn((101,"case"), w.followed)
+        self.assertNotIn((101,"case"), w.followed)
+        self.assertNotIn(101, w.reviewers)
         self.backend.get_history.return_value = History(items=[reward(2), reward(1)])
         await w.check(101)
         self.bot.send_message.assert_awaited_once()

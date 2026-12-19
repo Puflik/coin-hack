@@ -300,7 +300,7 @@ class ModelArbiter:
         start = time.monotonic()
         try:
             result = await wait_for(
-                self._complete_with_retry(messages, max_tokens=max_tokens, wait=wait, schema=schema), timeout=14,
+                self._complete_with_retry(messages, max_tokens=max_tokens, wait=wait, schema=schema), timeout=35 if self.provider == "vLLM" else 14,
             )
         except CancelledError:
             self._cancelled += 1

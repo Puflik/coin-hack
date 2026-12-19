@@ -24,7 +24,7 @@ def buttons(tx: str):
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text="Подробнее", callback_data="reward:info:" + key),
         InlineKeyboardButton(text="Оспорить", callback_data="reward:appeal:" + key),
-    ]])
+    ], [InlineKeyboardButton(text="🔕 Выключить уведомления", callback_data="notify:off")]])
 
 
 def parse_button(data: str):
@@ -67,9 +67,6 @@ class RewardWatcher:
             self.bindings[uid] = item.binding_id
             if "rewards" in state:
                 self.seen[uid] = set(state["rewards"])
-            if "reviews" in state:
-                self.reviewers[uid] = set(state["reviews"])
-            self.followed.update((uid, rid) for rid in state.get("followed", []))
 
     async def current(self, uid):
         if not self.durable:
@@ -137,7 +134,7 @@ class RewardWatcher:
                     await self.current(uid)
                     await self.bot.send_message(
                         uid, f"Начислено +{item.amount} PSH за участие.\nБаланс — {balance.amount} PSH."
-                        "\nОтключить уведомления — /notify_off", reply_markup=buttons(tx),
+                        , reply_markup=buttons(tx),
                     )
                     if self.cursor:
                         seen.clear()

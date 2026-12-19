@@ -9,3 +9,9 @@ node_modules
 # Local Windows deployment secrets
 deploy/windows-pc/runtime.env
 deploy/windows-pc/runtime.env.backup-*
+
+# Windows deployment diagnostics and local state
+deploy/windows/*-log.txt
+deploy/windows/wsl-installed.txt
+deploy/windows/vmp-enabled.txt
+deploy/windows/reboot-requested.txt
