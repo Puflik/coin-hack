@@ -378,13 +378,10 @@ if ($envMap['PSH_PUBLIC_ORIGIN'] -ne $PublicOrigin) {
     $envMap['PSH_PUBLIC_ORIGIN'] = $PublicOrigin
     Say 'Обновил PSH_PUBLIC_ORIGIN в .env.' 'Cyan'
 }
-if ($envMap['TELEGRAM_LOGIN_SECRET'] -and $envMap['PSH_TELEGRAM_ORIGIN'] -ne $PublicOrigin) {
+if ($envMap['PSH_TELEGRAM_ORIGIN'] -ne $PublicOrigin) {
     Set-EnvValue $EnvPath 'PSH_TELEGRAM_ORIGIN' $PublicOrigin
     $envMap['PSH_TELEGRAM_ORIGIN'] = $PublicOrigin
     Say 'Включил вход через Telegram: PSH_TELEGRAM_ORIGIN = публичный адрес.' 'Cyan'
-}
-if ($envMap['TELEGRAM_LOGIN_SECRET'] -and $envMap['TELEGRAM_LOGIN_SECRET'] -eq $envMap['TELEGRAM_BOT_TOKEN']) {
-    Finish 'В TELEGRAM_LOGIN_SECRET вставлен токен бота. Нужен Client Secret из раздела Login Widget в BotFather, это другое значение.'
 }
 foreach ($key in $AgentKeys) {
     if (-not $envMap[$key]) {
@@ -541,7 +538,7 @@ Write-Log ("funnel status: " + ($funnel -replace '\s+', ' '))
 if (-not ($funnel -match 'Funnel on' -and $funnel -match '127\.0\.0\.1:3000')) {
     Finish 'Funnel не включился. На странице Tailscale нажми Enable (если не открылась, значок Tailscale, Log in), потом снова запусти ЗАПУСК.bat.'
 }
-if ($envMap['TELEGRAM_LOGIN_SECRET']) {
+if ($envMap['TELEGRAM_BOT_TOKEN']) {
     $funnel = (& $tsExe funnel status 2>&1 | Out-String)
     if ($funnel -notmatch '/telegram\s+proxy\s+http://127\.0\.0\.1:4185/telegram') {
         Say 'Направляю /telegram/ на вход через Telegram (Funnel)...' 'Cyan'
