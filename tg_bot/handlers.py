@@ -25,10 +25,8 @@ from .backend import (
     ReportSummary, ReportTopic, WalletNotLinked,
 )
 from .help_text import BOT_GUIDE
-from .journal import journal
 from .reviews import (
-    ADVICE, Organizer, checks, duration_label, follow_button, follow_keyboard, read_minutes, registration_note,
-    review_button, reviews, time_note,
+    ADVICE, Organizer, duration_label, follow_keyboard, registration_note, time_note,
 )
 
 logger = logging.getLogger(__name__)
@@ -212,11 +210,6 @@ def create_router(*, has_demo_cases: bool = False, is_pshik: bool = False) -> Ro
         router.callback_query.register(venue_button, F.data.startswith("venue:"))
         router.callback_query.register(reward_button, F.data.startswith("reward:"))
         router.message.register(reply_to_case, menu_states, Command("reply"))
-        router.message.register(journal, menu_states, Command("journal"))
-        router.message.register(checks, StateFilter(None), Command("checks"))
-        router.message.register(reviews, StateFilter(None), Command("reviews", "reviewed", "reviews_on", "reviews_off"))
-        router.callback_query.register(follow_button, F.data.startswith("follow:"))
-        router.callback_query.register(review_button, F.data.startswith("review:"))
         router.message.register(show_reports, menu_states, Command("reports"))
     router.message.register(show_user_id, Command("id"))
     router.message.register(cancel, Command("cancel"))
@@ -237,8 +230,6 @@ def create_router(*, has_demo_cases: bool = False, is_pshik: bool = False) -> Ro
         router.message.register(read_report_topic, Report.topic, F.text.in_(TOPIC_BUTTONS))
         router.message.register(prompt_topic, Report.topic)
         router.message.register(read_report_reference, Report.reference)
-    if is_pshik:
-        router.message.register(read_minutes, Organizer.minutes)
     router.message.register(read_case_reply, Report.reply, F.text)
     router.message.register(ai_event, Report.ai_event)
     router.message.register(ai_confirm, Report.ai_confirm)
@@ -1218,7 +1209,7 @@ def clarification(report: ReportSummary) -> str:
         return ""
     note = time_note(report.time_breakdown) or registration_note(report.registration_change)
     prefix = note + "\n" if note else ""
-    return f"{prefix}{report.question}\nОткройте «Мои обращения» и нажмите кнопку ответа или напишите /reply {code} и текст уточнения."
+    return f"{prefix}{report.question}\nЧтобы ответить, откройте «Мои обращения» и нажмите кнопку ответа."
 
 
 async def send_report(

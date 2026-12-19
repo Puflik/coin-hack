@@ -55,7 +55,7 @@ class JournalTests(unittest.IsolatedAsyncioTestCase):
                 spreadsheet(raw)
         self.assertTrue(parse_line(f"revoke visit 0 {self.row[2]} 1")["revoke"])
 
-    async def test_uploaded_journal(self):
+    async def test_uploaded_journal_is_not_processed_by_bot(self):
         backend = StubBackend()
         backend.is_pshik = True
         backend.register_records = AsyncMock(return_value=[1])
@@ -68,10 +68,7 @@ class JournalTests(unittest.IsolatedAsyncioTestCase):
         bot.download = AsyncMock(side_effect=lambda _, destination: destination.write(raw))
         doc = Document(file_id="file", file_unique_id="id", file_name="visit.xlsx", file_size=len(raw))
         await dispatcher.feed_update(bot, incoming(1, "/journal", file=doc))
-        backend.register_records.assert_awaited_once_with(101, spreadsheet(raw))
-        self.assertIn("добавлено 1", session.sent[-1].text)
-        await dispatcher.feed_update(bot, update(2, "both:" + "a"*22 + ":" + "b"*32, chat=202))
-        self.assertEqual(len(session.sent), 1)
+        backend.register_records.assert_not_awaited()
 
 
 async def check():

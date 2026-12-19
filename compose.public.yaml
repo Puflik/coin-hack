@@ -23,9 +23,9 @@ services:
       - "127.0.0.1:4185:4185"
     environment:
       PSH_TELEGRAM_ORIGIN: ${PSH_TELEGRAM_ORIGIN:-}
-      TELEGRAM_LOGIN_SECRET: ${TELEGRAM_LOGIN_SECRET:-}
+      TELEGRAM_LOGIN_SECRET: ""
       PSH_API_ORIGIN: ${PSH_PUBLIC_ORIGIN}
-      PSH_LOCAL_PAIRING: "0"
+      PSH_LOCAL_PAIRING: "1"
   agent-arbiter:
     restart: unless-stopped
   agent-issuer:
